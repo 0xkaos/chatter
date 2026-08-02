@@ -27,7 +27,10 @@ export async function GET(request: Request) {
     try {
       const openai = new OpenAI({ apiKey: openaiKey });
       const list = await openai.models.list();
-      models.push(...list.data.filter(m => m.id.includes('gpt')).map(m => ({ id: m.id, provider: 'OpenAI' })));
+      models.push(...list.data.filter(m =>
+        m.id.includes('gpt') &&
+        !/(?:image|audio|realtime|transcribe|tts|live)/.test(m.id)
+      ).map(m => ({ id: m.id, provider: 'OpenAI' })));
     } catch (e) {
       console.error('Failed to fetch OpenAI models', e);
     }
@@ -42,7 +45,9 @@ export async function GET(request: Request) {
         baseURL: 'https://api.x.ai/v1'
       });
       const list = await xai.models.list();
-      models.push(...list.data.map(m => ({ id: m.id, provider: 'xAI' })));
+      models.push(...list.data
+        .filter(m => !m.id.startsWith('grok-imagine-'))
+        .map(m => ({ id: m.id, provider: 'xAI' })));
     } catch (e) {
       console.error('Failed to fetch xAI models', e);
     }

@@ -5,8 +5,9 @@ import { useState, useEffect, useRef } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { Login } from '@/components/Login';
 import { ImageGenerator } from '@/components/ImageGenerator';
+import { MediaGenerator } from '@/components/MediaGenerator';
 import { ChatSession } from '@/lib/types';
-import { Settings, Menu, ListFilter, X, MessageSquare, Image as ImageIcon, RotateCcw, Pencil, Check, Paperclip, Trash2 } from 'lucide-react';
+import { Settings, Menu, ListFilter, X, MessageSquare, Image as ImageIcon, Film, RotateCcw, Pencil, Check, Paperclip, Trash2 } from 'lucide-react';
 import { convertFileToBase64, convertPdfToImages } from '@/lib/file-utils';
 
 export const runtime = 'edge';
@@ -15,7 +16,7 @@ export default function Chat() {
   const [userId, setUserId] = useState<string | null>(null);
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Default closed on mobile
-  const [activeTab, setActiveTab] = useState<'chat' | 'images'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'images' | 'media'>('chat');
   
   // Model & Settings State
   const [model, setModel] = useState('gpt-4o');
@@ -294,7 +295,7 @@ export default function Chat() {
     setIsSidebarOpen(open => !open);
   };
 
-  const selectTab = (tab: 'chat' | 'images') => {
+  const selectTab = (tab: 'chat' | 'images' | 'media') => {
     setActiveTab(tab);
     closeChatPopouts();
     if (window.innerWidth < 768) setIsSidebarOpen(false);
@@ -371,7 +372,7 @@ export default function Chat() {
           <button
             type="button"
             onClick={() => selectTab('chat')}
-            className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md p-2 text-sm font-medium transition-colors ${activeTab === 'chat' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium transition-colors ${activeTab === 'chat' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
           >
             <MessageSquare size={16} />
             Chat
@@ -379,10 +380,18 @@ export default function Chat() {
           <button
             type="button"
             onClick={() => selectTab('images')}
-            className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md p-2 text-sm font-medium transition-colors ${activeTab === 'images' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium transition-colors ${activeTab === 'images' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
           >
             <ImageIcon size={16} />
             Images
+          </button>
+          <button
+            type="button"
+            onClick={() => selectTab('media')}
+            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium transition-colors ${activeTab === 'media' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
+          >
+            <Film size={16} />
+            Media
           </button>
         </div>
       </aside>
@@ -676,7 +685,7 @@ export default function Chat() {
               </form>
             </div>
           </>
-        ) : (
+        ) : activeTab === 'images' ? (
           <div className="flex h-full min-w-0 flex-col">
             <header className="h-14 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between px-4 bg-white dark:bg-gray-900 z-10">
               <div className="flex items-center gap-2">
@@ -696,6 +705,25 @@ export default function Chat() {
               </div>
             </header>
             <ImageGenerator userId={userId} />
+          </div>
+        ) : (
+          <div className="flex h-full min-w-0 flex-col">
+            <header className="z-10 flex h-14 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 dark:border-gray-800 dark:bg-gray-900">
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800 md:hidden"
+                  aria-label="Open sidebar"
+                  aria-controls="app-sidebar"
+                  aria-expanded={isSidebarOpen}
+                >
+                  <Menu size={20} />
+                </button>
+                <div className="truncate font-semibold text-gray-800 dark:text-white">Media Studio</div>
+              </div>
+            </header>
+            <MediaGenerator />
           </div>
         )}
       </main>
