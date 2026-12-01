@@ -1,5 +1,6 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
-import { getMediaModelInfo } from '@/lib/media';
+import { withSession } from '@/lib/with-session';
+import { generateGetimg } from '@/lib/getimg';
+import { FLUX_MODEL, getMediaModelInfo } from '@/lib/media';
 
 export const runtime = 'edge';
 
@@ -22,7 +23,12 @@ async function getUpstreamError(response: Response) {
   }
 }
 
-function openAIImageSize(aspectRatio: string) {
+function openAIImageSize(aspectRatio: string, model: string) {
+  if (model === 'dall-e-2') return '1024x1024';
+  if (model === 'dall-e-3') {
+    if (aspectRatio === '1:1') return '1024x1024';
+    return ['4:7', '9:16', '3:4'].includes(aspectRatio) ? '1024x1792' : '1792x1024';
+  }
   if (aspectRatio === '9:16' || aspectRatio === '3:4' || aspectRatio === '2:3') return '1024x1536';
   if (aspectRatio === '16:9' || aspectRatio === '4:3' || aspectRatio === '3:2') return '1536x1024';
   return '1024x1024';
@@ -32,25 +38,27 @@ function openAIVideoSize(aspectRatio: string) {
   return aspectRatio === '9:16' ? '720x1280' : '1280x720';
 }
 
-export async function POST(request: Request) {
-  const { env } = getRequestContext();
-  const body = await request.json() as GenerateRequest;
+export const POST = withSession(async (request, userId, env) => {
+  const body = await request.json().catch(() => null) as GenerateRequest | null;
+  if (typeof body?.model !== 'string' || typeof body.prompt !== 'string') return new Response('Model and prompt are required', { status: 400 });
   const model = body.model?.trim() || '';
   const prompt = body.prompt?.trim() || '';
   const modelInfo = getMediaModelInfo(model);
 
   if (!modelInfo) return new Response('Unsupported media model', { status: 400 });
   if (!prompt) return new Response('Prompt is required', { status: 400 });
-  if (prompt.length > 4000) return new Response('Prompt is too long', { status: 400 });
+  if (model !== FLUX_MODEL && prompt.length > 4000) return new Response('Prompt is too long', { status: 400 });
   if (modelInfo.provider === 'xAI' && modelInfo.kind === 'image' && prompt.length > 1024) {
     return new Response('xAI image prompts are limited to 1024 characters', { status: 400 });
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if (modelInfo.provider === 'getimg.ai') {
+    return generateGetimg({ ...body, prompt, model }, env, userId, request.signal);
+  }
+
   const apiKey = modelInfo.provider === 'xAI'
-    ? process.env.XAI_API_KEY || (env as any).XAI_API_KEY
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    : process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
+    ? process.env.XAI_API_KEY || env.XAI_API_KEY
+    : process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
 
   if (!apiKey) return new Response(`${modelInfo.provider} is not configured`, { status: 500 });
 
@@ -61,7 +69,7 @@ export async function POST(request: Request) {
     const response = await fetch(
       isXAI ? 'https://api.x.ai/v1/images/generations' : 'https://api.openai.com/v1/images/generations',
       {
-        method: 'POST',
+        method: 'POST', signal: request.signal,
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
@@ -77,9 +85,9 @@ export async function POST(request: Request) {
           model,
           prompt,
           n: 1,
-          output_format: 'jpeg',
-          size: openAIImageSize(aspectRatio),
-          quality: ['low', 'medium', 'high'].includes(body.quality || '') ? body.quality : 'medium',
+          ...(model.startsWith('dall-e-') ? { response_format: 'url' } : { output_format: 'jpeg' }),
+          size: openAIImageSize(aspectRatio, model),
+          quality: modelInfo.qualities?.includes(body.quality || '') ? body.quality : undefined,
         }),
       },
     );
@@ -106,7 +114,7 @@ export async function POST(request: Request) {
 
   if (modelInfo.provider === 'xAI') {
     const response = await fetch('https://api.x.ai/v1/videos/generations', {
-      method: 'POST',
+      method: 'POST', signal: request.signal,
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -116,7 +124,7 @@ export async function POST(request: Request) {
         prompt,
         duration,
         aspect_ratio: aspectRatio,
-        resolution: body.resolution === '720p' ? '720p' : '480p',
+        resolution: modelInfo.resolutions?.includes(body.resolution || '') ? body.resolution : '480p',
       }),
     });
 
@@ -137,7 +145,7 @@ export async function POST(request: Request) {
   formData.set('size', openAIVideoSize(aspectRatio));
 
   const response = await fetch('https://api.openai.com/v1/videos', {
-    method: 'POST',
+    method: 'POST', signal: request.signal,
     headers: { Authorization: `Bearer ${apiKey}` },
     body: formData,
   });
@@ -150,4 +158,4 @@ export async function POST(request: Request) {
   const data = await response.json() as { id?: string };
   if (!data.id) return new Response('OpenAI returned no video job ID', { status: 502 });
   return Response.json({ kind: 'video', provider: 'OpenAI', model, requestId: data.id });
-}
+});

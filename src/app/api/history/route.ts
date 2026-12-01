@@ -1,11 +1,9 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import type { ChatSession } from '@/lib/types';
+import { withSession } from '@/lib/with-session';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
-  const url = new URL(request.url);
-  const userId = url.searchParams.get('userId');
+export const GET = withSession(async (request, userId, env) => {
 
   if (!userId) {
     return new Response('User ID required', { status: 400 });
@@ -16,25 +14,26 @@ export async function GET(request: Request) {
   }
 
   try {
-    const list = await env.CHATTER_DATA.list({ prefix: `users/${userId}/chats/` });
+    const bucket = env.CHATTER_DATA;
+    const list = await bucket.list({ prefix: `users/${userId}/chats/` });
     const chats = await Promise.all(list.objects.map(async (obj) => {
-      const file = await env.CHATTER_DATA.get(obj.key);
+      const file = await bucket.get(obj.key);
       if (!file) return null;
-      const data = await file.json();
+      const data = await file.json<ChatSession>();
       return data;
     }));
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return Response.json(chats.filter(Boolean).sort((a: any, b: any) => b.createdAt - a.createdAt));
+    return Response.json(chats.filter((chat): chat is ChatSession => chat !== null).sort((a, b) => b.createdAt - a.createdAt));
   } catch (error) {
     console.error('Error listing chats:', error);
     return new Response('Failed to list chats', { status: 500 });
   }
-}
+});
 
-export async function POST(request: Request) {
-  const { env } = getRequestContext();
-  const chat = await request.json();
+export const POST = withSession(async (request, userId, env) => {
+  const input = await request.json() as { id: string; userId?: string };
+  if (input.userId && input.userId !== userId) return new Response('Account changed', { status: 403 });
+  const chat = { ...input, userId };
 
   if (!chat.userId || !chat.id) {
     return new Response('Invalid chat data', { status: 400 });
@@ -52,12 +51,10 @@ export async function POST(request: Request) {
     console.error('Error saving chat:', error);
     return new Response('Failed to save chat', { status: 500 });
   }
-}
+});
 
-export async function DELETE(request: Request) {
-  const { env } = getRequestContext();
+export const DELETE = withSession(async (request, userId, env) => {
   const url = new URL(request.url);
-  const userId = url.searchParams.get('userId');
   const chatId = url.searchParams.get('chatId');
 
   if (!userId || !chatId) {
@@ -76,4 +73,4 @@ export async function DELETE(request: Request) {
     console.error('Error deleting chat:', error);
     return new Response('Failed to delete chat', { status: 500 });
   }
-}
+});

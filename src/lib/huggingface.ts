@@ -15,7 +15,7 @@ export function getHuggingFaceSelectorId(modelId: string) {
   return `${HUGGING_FACE_MODEL_PREFIX}${modelId}`;
 }
 
-export function isHuggingFaceSelectorId(modelId?: string): modelId is string {
+export function isHuggingFaceSelectorId(modelId?: string): modelId is `huggingface:${string}` {
   return Boolean(modelId?.startsWith(HUGGING_FACE_MODEL_PREFIX));
 }
 

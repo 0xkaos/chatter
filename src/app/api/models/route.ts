@@ -1,4 +1,4 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 import OpenAI from 'openai';
 import {
   getHuggingFaceBaseURL,
@@ -7,20 +7,16 @@ import {
 } from '@/lib/huggingface';
 
 export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
+export const GET = withSession(async (request, userId, env) => {
   
   const models = [];
   
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const openaiKey = process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xaiKey = process.env.XAI_API_KEY || (env as any).XAI_API_KEY;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const huggingFaceToken = process.env.HF_TOKEN || (env as any).HF_TOKEN;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const huggingFaceEndpoint = process.env.HF_ENDPOINT_URL || (env as any).HF_ENDPOINT_URL;
+  const openaiKey = process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
+  const xaiKey = process.env.XAI_API_KEY || env.XAI_API_KEY;
+  const huggingFaceToken = process.env.HF_TOKEN || env.HF_TOKEN;
+  const huggingFaceEndpoint = process.env.HF_ENDPOINT_URL || env.HF_ENDPOINT_URL;
 
   // Fetch OpenAI models
   if (openaiKey) {
@@ -72,4 +68,4 @@ export async function GET(request: Request) {
   }
 
   return Response.json(models);
-}
+});

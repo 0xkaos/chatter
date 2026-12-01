@@ -1,10 +1,9 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 import { isSafeMediaJobId, MediaProvider } from '@/lib/media';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
+export const GET = withSession(async (request, userId, env) => {
   const url = new URL(request.url);
   const id = url.searchParams.get('id') || '';
   const provider = url.searchParams.get('provider') as MediaProvider | null;
@@ -12,11 +11,9 @@ export async function GET(request: Request) {
   if (!isSafeMediaJobId(id)) return new Response('Invalid job ID', { status: 400 });
   if (provider !== 'xAI' && provider !== 'OpenAI') return new Response('Invalid provider', { status: 400 });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const apiKey = provider === 'xAI'
-    ? process.env.XAI_API_KEY || (env as any).XAI_API_KEY
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    : process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
+    ? process.env.XAI_API_KEY || env.XAI_API_KEY
+    : process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
 
   if (!apiKey) return new Response(`${provider} is not configured`, { status: 500 });
 
@@ -71,4 +68,4 @@ export async function GET(request: Request) {
       : undefined,
     error: data.error?.message,
   });
-}
+});

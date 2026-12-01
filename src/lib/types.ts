@@ -8,6 +8,7 @@ export interface ChatSession {
   createdAt: number;
   model: string;
   systemPrompt?: string;
+  webLookup?: boolean;
 }
 
 export interface UserProfile {

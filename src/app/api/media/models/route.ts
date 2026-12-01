@@ -1,7 +1,9 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
-import { getMediaModelInfo, MediaModelInfo } from '@/lib/media';
+import { withSession } from '@/lib/with-session';
+import { listSeedreamModels } from '@/lib/getimg';
+import { FLUX_MODEL, getMediaModelInfo, MediaModelInfo } from '@/lib/media';
 
 export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
 
 interface ProviderModel {
   id: string;
@@ -20,16 +22,24 @@ async function listProviderModels(url: string, apiKey: string) {
   return data.data || [];
 }
 
-export async function GET() {
-  const { env } = getRequestContext();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const openaiKey = process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xaiKey = process.env.XAI_API_KEY || (env as any).XAI_API_KEY;
+export const GET = withSession(async (request, userId, env) => {
+  const openaiKey = process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
+  const xaiKey = process.env.XAI_API_KEY || env.XAI_API_KEY;
 
   const models: MediaModelInfo[] = [];
 
+  if (env.GETIMG_API_KEY || process.env.GETIMG_API_KEY) models.push(getMediaModelInfo(FLUX_MODEL)!);
+  const seedreamKey = env.GETIMG_V2_API_KEY || process.env.GETIMG_V2_API_KEY;
+  let notice = !seedreamKey && (env.GETIMG_API_KEY || process.env.GETIMG_API_KEY)
+    ? 'To add Seedream, configure GETIMG_V2_API_KEY with a getimg.ai v2 key.' : '';
   const requests = [
+    seedreamKey
+      ? listSeedreamModels(seedreamKey).then(items => models.push(...items))
+          .catch(error => {
+            console.error('Failed to discover Seedream models', error);
+            notice = 'Could not load Seedream models. Check the getimg.ai v2 key and reload.';
+          })
+      : Promise.resolve(),
     openaiKey
       ? listProviderModels('https://api.openai.com/v1/models', openaiKey)
           .then(items => items.forEach(item => {
@@ -54,5 +64,5 @@ export async function GET() {
     if (a.kind !== b.kind) return a.kind === 'image' ? -1 : 1;
     if (a.provider !== b.provider) return a.provider.localeCompare(b.provider);
     return b.id.localeCompare(a.id, undefined, { numeric: true });
-  }));
-}
+  }), { headers: notice ? { 'X-Media-Notice': notice } : {} });
+});

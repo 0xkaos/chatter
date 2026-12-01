@@ -1,10 +1,9 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 import { isSafeMediaJobId } from '@/lib/media';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
+export const GET = withSession(async (request, userId, env) => {
   const url = new URL(request.url);
   const id = url.searchParams.get('id') || '';
 
@@ -12,8 +11,7 @@ export async function GET(request: Request) {
     return new Response('Invalid video request', { status: 400 });
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const apiKey = process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
+  const apiKey = process.env.OPENAI_API_KEY || env.OPENAI_API_KEY;
   if (!apiKey) return new Response('OpenAI is not configured', { status: 500 });
 
   const headers = new Headers({ Authorization: `Bearer ${apiKey}` });
@@ -36,4 +34,4 @@ export async function GET(request: Request) {
     status: response.status,
     headers: responseHeaders,
   });
-}
+});

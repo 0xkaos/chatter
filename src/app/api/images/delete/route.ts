@@ -1,12 +1,10 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 
 export const runtime = 'edge';
 
-export async function DELETE(request: Request) {
-  const { env } = getRequestContext();
+export const DELETE = withSession(async (request, userId, env) => {
   const url = new URL(request.url);
   const key = url.searchParams.get('key');
-  const userId = url.searchParams.get('userId');
 
   if (!key || !userId) {
     return new Response('Key and userId required', { status: 400 });
@@ -17,7 +15,7 @@ export async function DELETE(request: Request) {
   }
 
   // Security check: Ensure the key belongs to the user
-  if (!key.startsWith(`users/${userId}/`)) {
+  if (!key.startsWith(`users/${userId}/images/`)) {
     return new Response('Unauthorized', { status: 403 });
   }
 
@@ -28,4 +26,4 @@ export async function DELETE(request: Request) {
     console.error('Error deleting image:', error);
     return new Response('Failed to delete image', { status: 500 });
   }
-}
+});

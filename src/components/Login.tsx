@@ -23,7 +23,7 @@ export function Login({ onLogin }: LoginProps) {
       });
       
       if (res.ok) {
-        onLogin(username);
+        onLogin((await res.json() as { userId: string }).userId);
       } else {
         setError('Invalid password');
       }
@@ -39,9 +39,9 @@ export function Login({ onLogin }: LoginProps) {
         {error && <div className="text-red-500 text-sm text-center">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Username</label>
+            <label htmlFor="username" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Username</label>
             <input
-              type="text"
+              id="username" autoComplete="username" type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="mt-1 w-full rounded-md border p-2 text-base dark:border-gray-600 dark:bg-gray-700 dark:text-white"
@@ -49,9 +49,9 @@ export function Login({ onLogin }: LoginProps) {
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Password</label>
+            <label htmlFor="password" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Password</label>
             <input
-              type="password"
+              id="password" autoComplete="current-password" type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="mt-1 w-full rounded-md border p-2 text-base dark:border-gray-600 dark:bg-gray-700 dark:text-white"

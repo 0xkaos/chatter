@@ -4,19 +4,38 @@ import { useChat } from 'ai/react';
 import { useState, useEffect, useRef } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { Login } from '@/components/Login';
-import { ImageGenerator } from '@/components/ImageGenerator';
+import { AgentAnswer } from '@/components/AgentAnswer';
+import { supportsWebLookup } from '@/lib/web-lookup';
+import type { Message } from 'ai';
 import { MediaGenerator } from '@/components/MediaGenerator';
 import { ChatSession } from '@/lib/types';
-import { Settings, Menu, ListFilter, X, MessageSquare, Image as ImageIcon, Film, RotateCcw, Pencil, Check, Paperclip, Trash2 } from 'lucide-react';
+import { Settings, Menu, ListFilter, X, MessageSquare, Globe, Film, RotateCcw, Pencil, Check, Paperclip, Square } from 'lucide-react';
 import { convertFileToBase64, convertPdfToImages } from '@/lib/file-utils';
 
 export const runtime = 'edge';
 
 export default function Chat() {
   const [userId, setUserId] = useState<string | null>(null);
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    fetch('/api/auth', { cache: 'no-store' }).then(r => r.json() as Promise<{ userId: string | null }>).then(data => setUserId(data.userId)).catch(() => {}).finally(() => setChecking(false));
+  }, []);
+  if (checking) return <main className="grid h-dvh place-items-center text-sm text-gray-500">Opening workspace…</main>;
+  if (!userId) return <Login onLogin={setUserId} />;
+  return <Workspace key={userId} userId={userId} onLogout={() => setUserId(null)} />;
+}
+
+function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void }) {
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Default closed on mobile
-  const [activeTab, setActiveTab] = useState<'chat' | 'images' | 'media'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'media'>('chat');
+  const [studioOpened, setStudioOpened] = useState(false);
+  const [webLookup, setWebLookup] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const sentMessages = useRef<Message[]>([]);
+  const saveQueue = useRef(Promise.resolve());
+  const chatEpoch = useRef(0);
   
   // Model & Settings State
   const [model, setModel] = useState('gpt-4o');
@@ -24,6 +43,7 @@ export default function Chat() {
   const [showSettings, setShowSettings] = useState(false);
   const [showModelManager, setShowModelManager] = useState(false);
   const [availableModels, setAvailableModels] = useState<{id: string, label?: string, provider: string}[]>([]);
+  const [loadingModels, setLoadingModels] = useState(true);
   const [hiddenModels, setHiddenModels] = useState<string[]>([]);
 
   // Editing State
@@ -43,26 +63,14 @@ export default function Chat() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  // Load user from local storage on mount
   useEffect(() => {
     // Set sidebar open on desktop
     if (window.innerWidth >= 768) {
       setIsSidebarOpen(true);
     }
 
-    const storedUser = localStorage.getItem('chatter_user');
-    if (storedUser) {
-      setUserId(storedUser);
-      // Fetch user settings
-      fetch(`/api/settings?userId=${storedUser}`)
-        .then(res => res.json())
-        .then(data => {
-          if (data.hiddenModels) {
-            setHiddenModels(data.hiddenModels);
-          }
-        })
-        .catch(err => console.error('Failed to fetch settings', err));
-    }
+    fetch('/api/settings').then(res => res.json() as Promise<{ hiddenModels?: string[] }>).then(settings => setHiddenModels(settings.hiddenModels || []))
+      .catch(err => console.error('Failed to fetch settings', err));
 
     // Fetch models
     fetch('/api/models')
@@ -72,7 +80,8 @@ export default function Chat() {
           setAvailableModels(data);
         }
       })
-      .catch(err => console.error('Failed to fetch models', err));
+      .catch(err => console.error('Failed to fetch models', err))
+      .finally(() => setLoadingModels(false));
   }, []);
 
   // Dismiss transient panels when tapping elsewhere or pressing Escape.
@@ -114,41 +123,46 @@ export default function Chat() {
     };
   }, [showModelManager, showSettings]);
 
-  const { messages, input, handleInputChange, handleSubmit, setMessages, reload, append, setInput } = useChat({
-    body: {
-      model,
-      userId,
-      chatId: currentChatId,
-      systemPrompt
+  const visibleModels = availableModels.filter(m => !hiddenModels.includes(m.id));
+  const selectedModel = visibleModels.some(m => m.id === model) ? model : visibleModels[0]?.id || '';
+  const canSearch = supportsWebLookup(selectedModel);
+  const lookupEnabled = canSearch && webLookup;
+
+  const requestEpoch = chatEpoch.current;
+  const { messages, input, handleInputChange, isLoading, stop, error: chatError, setMessages, reload, append, setInput } = useChat({
+    keepLastMessageOnError: true,
+    experimental_prepareRequestBody: ({ messages: turns }) => {
+      sentMessages.current = turns;
+      setSaveError('');
+      return { messages: turns.map(({ role, content, data, experimental_attachments }) => ({
+        role, content, ...(data && { data }), ...(experimental_attachments?.length && {
+          experimental_attachments: experimental_attachments.map(a => ({ contentType: a.contentType || '', url: a.url })),
+        }),
+      })), model: selectedModel, systemPrompt, webLookup: lookupEnabled };
     },
-    onFinish: async (message) => {
-      // Save chat history after each message completion
-      if (userId) {
-        const savedMessages = [...messages, message];
-        const title = savedMessages[0]?.content.substring(0, 30) || 'New Chat';
-        
-        const chatData: ChatSession = {
-          id: currentChatId || crypto.randomUUID(),
-          userId,
-          title,
-          messages: savedMessages,
-          createdAt: Date.now(),
-          model,
-          systemPrompt
-        };
-
-        if (!currentChatId) {
-          setCurrentChatId(chatData.id);
-        }
-
-        await fetch('/api/history', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(chatData)
+    onFinish: async message => {
+      if (requestEpoch !== chatEpoch.current) return;
+      const history = [...sentMessages.current, message];
+      const chat: ChatSession = {
+        id: currentChatId || crypto.randomUUID(), userId, messages: history,
+        title: history[0]?.content.substring(0, 45) || 'New Chat',
+        createdAt: Date.now(), model: selectedModel, systemPrompt, webLookup: lookupEnabled,
+      };
+      setCurrentChatId(chat.id);
+      saveQueue.current = saveQueue.current.then(async () => {
+        const response = await fetch('/api/history', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(chat),
         });
-      }
-    }
+        if (!response.ok) throw new Error();
+        setHistoryVersion(n => n + 1);
+      }).catch(() => setSaveError('Could not save this conversation to history.'));
+    },
   });
+
+  const stopRun = () => {
+    chatEpoch.current += 1;
+    stop();
+  };
 
   // Auto-scroll when messages change
   useEffect(() => {
@@ -166,8 +180,9 @@ export default function Chat() {
     // Trigger new request with edited content
     append({
       role: 'user',
-      content: newContent
-    });
+      content: newContent,
+      data: messages[index].data,
+    }, { experimental_attachments: messages[index].experimental_attachments });
     
     setEditingMessageId(null);
   };
@@ -247,34 +262,16 @@ export default function Chat() {
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() && attachments.length === 0) return;
+    if (isLoading || !selectedModel || (!input.trim() && attachments.length === 0)) return;
 
     const currentAttachments = attachments.map(url => ({
       contentType: url.split(';')[0].split(':')[1] || 'image/jpeg', 
       url
     }));
     
-    console.log('Sending message with attachments:', currentAttachments.length);
-
-    // Clear attachments
     setAttachments([]);
-    
-    // Use append to send message with attachments
-    // We pass attachments in two ways to ensure compatibility:
-    // 1. experimental_attachments: For the UI to render them immediately (if supported by SDK)
-    // 2. data.images: As a fallback for the backend to receive them if experimental_attachments is stripped
-    
-    append({
-      role: 'user',
-      content: input,
-      experimental_attachments: currentAttachments as any,
-      data: { images: attachments } // Persist images in message data
-    }, {
-      data: {
-        images: attachments // Pass raw base64 strings for backend fallback
-      }
-    });
-    
+    append({ role: 'user', content: input }, { experimental_attachments: currentAttachments });
+
     setInput('');
   };
 
@@ -295,7 +292,8 @@ export default function Chat() {
     setIsSidebarOpen(open => !open);
   };
 
-  const selectTab = (tab: 'chat' | 'images' | 'media') => {
+  const selectTab = (tab: 'chat' | 'media') => {
+    if (tab === 'media') setStudioOpened(true);
     setActiveTab(tab);
     closeChatPopouts();
     if (window.innerWidth < 768) setIsSidebarOpen(false);
@@ -308,19 +306,19 @@ export default function Chat() {
     setShowSettings(!showSettings);
   };
 
-  const handleLogin = (username: string) => {
-    setUserId(username);
-    localStorage.setItem('chatter_user', username);
-  };
-
-  const handleLogout = () => {
-    setUserId(null);
-    setCurrentChatId(null);
-    setMessages([]);
-    localStorage.removeItem('chatter_user');
+  const handleLogout = async () => {
+    stopRun();
+    await saveQueue.current;
+    const response = await fetch('/api/auth', { method: 'DELETE' });
+    if (response.ok) onLogout();
   };
 
   const handleSelectChat = (chat: ChatSession) => {
+    stopRun();
+    setAttachments([]);
+    setInput('');
+    setSaveError('');
+    setWebLookup(chat.webLookup || false);
     setCurrentChatId(chat.id);
     setMessages(chat.messages);
     setModel(chat.model || 'gpt-4o');
@@ -332,6 +330,10 @@ export default function Chat() {
   };
 
   const handleNewChat = () => {
+    stopRun();
+    setAttachments([]);
+    setSaveError('');
+    setInput('');
     setCurrentChatId(null);
     setMessages([]);
     setActiveTab('chat');
@@ -339,10 +341,6 @@ export default function Chat() {
     if (window.innerWidth < 768) setIsSidebarOpen(false);
     // Keep current model/settings
   };
-
-  if (!userId) {
-    return <Login onLogin={handleLogin} />;
-  }
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-white dark:bg-gray-900">
@@ -358,17 +356,8 @@ export default function Chat() {
       {/* Sidebar - hidden on mobile unless open */}
       <aside id="app-sidebar" className={`${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} fixed inset-y-0 left-0 z-30 flex flex-col bg-gray-50 transition-transform duration-300 ease-in-out dark:bg-gray-900 md:relative md:translate-x-0`}>
         
-        <Sidebar
-          userId={userId}
-          currentChatId={currentChatId}
-          onSelectChat={handleSelectChat}
-          onNewChat={handleNewChat}
-          onLogout={handleLogout}
-          onClose={() => setIsSidebarOpen(false)}
-          className="flex-1"
-        />
-        {/* Tab Switcher in Sidebar Bottom */}
-        <div className="p-2 border-t border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900 flex gap-2">
+        <div className="hidden px-5 pb-1 pt-5 text-lg font-semibold tracking-tight md:block">Chatter</div>
+        <div className="p-2 bg-gray-50 dark:bg-gray-900 flex gap-2">
           <button
             type="button"
             onClick={() => selectTab('chat')}
@@ -379,27 +368,29 @@ export default function Chat() {
           </button>
           <button
             type="button"
-            onClick={() => selectTab('images')}
-            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium transition-colors ${activeTab === 'images' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
-          >
-            <ImageIcon size={16} />
-            Images
-          </button>
-          <button
-            type="button"
             onClick={() => selectTab('media')}
             className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium transition-colors ${activeTab === 'media' ? 'bg-purple-100 text-purple-700 dark:bg-purple-900 dark:text-purple-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}
           >
             <Film size={16} />
-            Media
+            Media Studio
           </button>
         </div>
+        <Sidebar
+          userId={userId}
+          historyVersion={historyVersion}
+          currentChatId={currentChatId}
+          onSelectChat={handleSelectChat}
+          onNewChat={handleNewChat}
+          onLogout={handleLogout}
+          onClose={() => setIsSidebarOpen(false)}
+          className="flex-1"
+        />
       </aside>
 
       {/* Main Content Area */}
       <main className="relative flex h-full min-w-0 flex-1 flex-col">
         
-        {activeTab === 'chat' ? (
+        {activeTab === 'chat' && (
           <>
             {/* Chat Header */}
             <header className="relative z-10 flex h-14 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-2 dark:border-gray-800 dark:bg-gray-900 sm:px-4">
@@ -421,7 +412,8 @@ export default function Chat() {
               
               <div className="flex min-w-0 items-center gap-1 sm:gap-2">
                 <select
-                  value={model}
+                  value={selectedModel}
+                  disabled={isLoading}
                   onChange={(e) => {
                     setModel(e.target.value);
                     closeChatPopouts();
@@ -433,21 +425,10 @@ export default function Chat() {
                   className="h-11 min-w-0 w-[42vw] max-w-40 rounded-md border border-gray-300 bg-transparent px-2 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-700 dark:text-white sm:h-auto sm:w-auto sm:max-w-xs sm:py-1 sm:text-sm"
                   aria-label="Chat model"
                 >
-                  {availableModels.length > 0 ? (
-                    availableModels
-                      .filter(m => !hiddenModels.includes(m.id))
-                      .map(m => (
-                        <option key={m.id} value={m.id}>
-                          {m.label || m.id} ({m.provider})
-                        </option>
-                      ))
-                  ) : (
-                    <>
-                      <option value="gpt-4o">GPT-4o</option>
-                      <option value="gpt-4-turbo">GPT-4 Turbo</option>
-                      <option value="gpt-3.5-turbo">GPT-3.5 Turbo</option>
-                    </>
-                  )}
+                  {!visibleModels.length && <option value="">{loadingModels ? 'Loading models…' : availableModels.length ? 'All models hidden' : 'No chat models available'}</option>}
+                  {visibleModels.map(m => (
+                    <option key={m.id} value={m.id}>{m.label || m.id} ({m.provider})</option>
+                  ))}
                 </select>
 
                 <button
@@ -531,8 +512,12 @@ export default function Chat() {
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-3 scroll-smooth sm:p-4">
               {messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full text-gray-400">
-                  <div className="text-4xl mb-4">👋</div>
-                  <p>Start a conversation</p>
+                  <MessageSquare size={30} strokeWidth={1.4} className="mb-3" />
+                  <h1 className="text-xl font-medium tracking-tight text-gray-800 dark:text-gray-100">Start a conversation</h1>
+                  {canSearch && <button type="button" className="mt-4 flex items-center gap-2 rounded-full border px-4 py-2 text-sm text-blue-600 dark:border-gray-700 dark:text-blue-300" onClick={() => {
+                    setWebLookup(true);
+                    setInput('Look up the latest Cloudflare Workers release and link to the changelog.');
+                  }}><Globe size={15} /> Try a web lookup</button>}
                 </div>
               ) : (
                 messages.map((m, idx) => (
@@ -598,13 +583,13 @@ export default function Chat() {
                         </div>
                       ) : (
                         <>
-                          <div className="whitespace-pre-wrap">{m.content}</div>
+                          {m.role === 'assistant' ? <AgentAnswer message={m} /> : <div className="whitespace-pre-wrap">{m.content}</div>}
                           
                           {/* Message Actions */}
                           <div className={`absolute -bottom-8 ${m.role === 'user' ? 'right-0' : 'left-0'} flex gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100`}>
                             {m.role === 'user' && (
                               <button 
-                                onClick={() => startEditing(m.id, m.content)}
+                                disabled={isLoading} onClick={() => startEditing(m.id, m.content)}
                                 type="button"
                                 className="flex h-8 w-8 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300"
                                 title="Edit"
@@ -614,7 +599,7 @@ export default function Chat() {
                             )}
                             {m.role === 'assistant' && (
                               <button 
-                                onClick={() => handleReroll(m.id)}
+                                disabled={isLoading} onClick={() => handleReroll(m.id)}
                                 type="button"
                                 className="flex h-8 w-8 items-center justify-center rounded text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-gray-800 dark:hover:text-gray-300"
                                 title="Regenerate from here"
@@ -651,6 +636,17 @@ export default function Chat() {
                 </div>
               )}
 
+              <div className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center gap-2 text-xs">
+                <button type="button" disabled={!canSearch || isLoading} aria-pressed={lookupEnabled}
+                  title={canSearch ? 'Let the model search the web and cite sources' : 'Choose a web-search-capable OpenAI or Grok model'}
+                  onClick={() => setWebLookup(!webLookup)}
+                  className={`flex min-h-9 items-center gap-2 rounded-full border px-3 font-medium disabled:opacity-50 ${lookupEnabled ? 'border-blue-400 bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-200' : 'border-gray-300 text-gray-600 dark:border-gray-700 dark:text-gray-300'}`}>
+                  <Globe size={15} /> Web lookup
+                </button>
+                {isLoading && <span role="status">{lookupEnabled ? 'Running web lookup…' : 'Responding…'}</span>}
+                {chatError && !isLoading && messages.at(-1)?.role === 'user' && <button type="button" onClick={() => reload()} className="underline">Retry</button>}
+                {(chatError || saveError) && <span role="alert" className="text-red-600">{chatError?.message || saveError}</span>}
+              </div>
               <form onSubmit={onSubmit} className="mx-auto flex max-w-4xl gap-2">
                 <input
                   type="file"
@@ -675,39 +671,19 @@ export default function Chat() {
                   placeholder="Type a message..."
                   onChange={handleInputChange}
                 />
-                <button
+                {isLoading ? <button type="button" onClick={stopRun} className="flex items-center gap-2 rounded-lg border px-3" aria-label="Stop response"><Square size={16} /> Stop</button> : <button
                   type="submit"
-                  disabled={!input.trim() && attachments.length === 0}
+                  disabled={!selectedModel || (!input.trim() && attachments.length === 0)}
                   className="min-h-12 shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Send
-                </button>
+                </button>}
               </form>
             </div>
           </>
-        ) : activeTab === 'images' ? (
-          <div className="flex h-full min-w-0 flex-col">
-            <header className="h-14 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between px-4 bg-white dark:bg-gray-900 z-10">
-              <div className="flex items-center gap-2">
-                <button 
-                  type="button"
-                  onClick={toggleSidebar}
-                  className="flex h-11 w-11 items-center justify-center rounded-md text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800 md:hidden"
-                  aria-label="Open sidebar"
-                  aria-controls="app-sidebar"
-                  aria-expanded={isSidebarOpen}
-                >
-                  <Menu size={20} />
-                </button>
-                <div className="font-semibold text-gray-800 dark:text-white">
-                  Image Generator
-                </div>
-              </div>
-            </header>
-            <ImageGenerator userId={userId} />
-          </div>
-        ) : (
-          <div className="flex h-full min-w-0 flex-col">
+        )}
+        {studioOpened && (
+          <div className={activeTab === 'media' ? 'flex h-full min-w-0 flex-col' : 'hidden'}>
             <header className="z-10 flex h-14 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 dark:border-gray-800 dark:bg-gray-900">
               <div className="flex min-w-0 items-center gap-2">
                 <button
@@ -723,7 +699,7 @@ export default function Chat() {
                 <div className="truncate font-semibold text-gray-800 dark:text-white">Media Studio</div>
               </div>
             </header>
-            <MediaGenerator />
+            <MediaGenerator userId={userId} />
           </div>
         )}
       </main>

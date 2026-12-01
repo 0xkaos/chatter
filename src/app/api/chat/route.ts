@@ -1,135 +1,74 @@
-import { OpenAIStream, StreamingTextResponse } from 'ai';
+import { OpenAIStream, StreamingTextResponse, type Message } from 'ai';
 import OpenAI from 'openai';
-import { getRequestContext } from '@cloudflare/next-on-pages';
-import {
-  getHuggingFaceBaseURL,
-  getHuggingFaceModelId,
-  isHuggingFaceSelectorId,
-} from '@/lib/huggingface';
+import { withSession } from '@/lib/with-session';
+import { getHuggingFaceBaseURL, getHuggingFaceModelId, isHuggingFaceSelectorId } from '@/lib/huggingface';
+import { runWebAgent } from '@/lib/web-agent';
+import { supportsWebLookup } from '@/lib/web-lookup';
 
 export const runtime = 'edge';
 
-export async function POST(req: Request) {
-  const { env } = getRequestContext();
-  const { messages, data, model, systemPrompt } = await req.json();
-
-  // Debug logging for attachments
-  const lastMsg = messages[messages.length - 1];
-  if (lastMsg?.experimental_attachments?.length) {
-    console.log(`Received ${lastMsg.experimental_attachments.length} attachments in last message`);
-  } else {
-    console.log('No attachments found in last message');
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const openaiKey = process.env.OPENAI_API_KEY || (env as any).OPENAI_API_KEY;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xaiKey = process.env.XAI_API_KEY || (env as any).XAI_API_KEY;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const huggingFaceToken = process.env.HF_TOKEN || (env as any).HF_TOKEN;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const huggingFaceEndpoint = process.env.HF_ENDPOINT_URL || (env as any).HF_ENDPOINT_URL;
-
-  // Determine which client to use based on the model
-  let client: OpenAI;
-  let requestedModel = model || 'gpt-4o';
-  
-  if (isHuggingFaceSelectorId(model)) {
-    if (!huggingFaceToken) {
-      return new Response('Hugging Face endpoint is not configured', { status: 500 });
-    }
-
-    client = new OpenAI({
-      apiKey: huggingFaceToken,
-      baseURL: getHuggingFaceBaseURL(huggingFaceEndpoint),
-    });
-    requestedModel = getHuggingFaceModelId(model);
-  } else if (model && (model.includes('grok') || model.includes('xai'))) {
-    if (!xaiKey) {
-      return new Response('xAI is not configured', { status: 500 });
-    }
-
-    client = new OpenAI({
-      apiKey: xaiKey,
-      baseURL: 'https://api.x.ai/v1'
-    });
-  } else {
-    if (!openaiKey) {
-      return new Response('OpenAI is not configured', { status: 500 });
-    }
-
-    client = new OpenAI({ apiKey: openaiKey });
-  }
-
-  // Process messages to handle attachments (multimodal)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const finalMessages = messages.map((m: any) => {
-    // Check for experimental_attachments (standard AI SDK way)
-    if (m.experimental_attachments && m.experimental_attachments.length > 0) {
-      return {
-        role: m.role,
-        content: [
-          { type: 'text', text: m.content },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          ...m.experimental_attachments
-            .filter((a: any) => a.contentType?.startsWith('image/'))
-            .map((a: any) => ({
-              type: 'image_url',
-              image_url: { url: a.url }
-            }))
-        ]
-      };
-    }
-    
-    // Legacy/Fallback: Check if data.images was passed (persisted in history)
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if (m.data && m.data.images && m.data.images.length > 0) {
-      return {
-        role: m.role,
-        content: [
-          { type: 'text', text: m.content },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          ...m.data.images.map((image: string) => ({
-            type: 'image_url',
-            image_url: { url: image },
-          })),
-        ]
-      };
-    }
-
-    // Check if this is the last message and data.images was passed in the request body (current upload)
-    if (m === messages[messages.length - 1] && data && data.images && data.images.length > 0) {
-      return {
-        role: m.role,
-        content: [
-          { type: 'text', text: m.content },
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          ...data.images.map((image: string) => ({
-            type: 'image_url',
-            image_url: { url: image },
-          })),
-        ]
-      };
-    }
-
-    // Standard text message
-    return {
-      role: m.role,
-      content: m.content
-    };
-  });
-  
-  if (systemPrompt) {
-    finalMessages.unshift({ role: 'system', content: systemPrompt });
-  }
-
-  const response = await client.chat.completions.create({
-    model: requestedModel,
-    stream: true,
-    messages: finalMessages,
-  });
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const stream = OpenAIStream(response as any);
-  return new StreamingTextResponse(stream);
+interface ChatRequest {
+  messages: Message[];
+  model?: string;
+  systemPrompt?: string;
+  webLookup?: boolean;
+  data?: { images?: string[] };
 }
+
+export const POST = withSession(async (req, userId, env) => {
+  const body = await req.json().catch(() => null) as ChatRequest | null;
+  if (!Array.isArray(body?.messages) || !body.messages.length) return new Response('Messages are required', { status: 400 });
+  const { messages, data, systemPrompt, model = 'gpt-4o', webLookup } = body;
+
+  if (typeof model !== 'string' || !messages.every(m => m && typeof m.content === 'string')) {
+    return new Response('Invalid model or messages', { status: 400 });
+  }
+  const hf = isHuggingFaceSelectorId(model);
+  const xai = !hf && model.startsWith('grok-');
+  const key = hf ? env.HF_TOKEN || process.env.HF_TOKEN : xai ? env.XAI_API_KEY || process.env.XAI_API_KEY : env.OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+  if (!key) return new Response('The selected model provider is not configured', { status: 503 });
+  if (webLookup && !supportsWebLookup(model)) return new Response('Choose a web-search-capable OpenAI or Grok model', { status: 400 });
+
+  const client = new OpenAI({
+    apiKey: key,
+    baseURL: hf ? getHuggingFaceBaseURL(env.HF_ENDPOINT_URL || process.env.HF_ENDPOINT_URL) : xai ? 'https://api.x.ai/v1' : undefined,
+  });
+  const turns = messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => {
+    const attached = m.experimental_attachments?.filter(a => a.contentType?.startsWith('image/')).map(a => a.url);
+    const legacy = (m.data as { images?: string[] } | undefined)?.images;
+    const images = attached?.length ? attached : legacy?.length ? legacy : m === messages[messages.length - 1] ? data?.images : undefined;
+    return { role: m.role as 'user' | 'assistant', text: m.content, images: m.role === 'user' ? images : undefined };
+  });
+
+  try {
+    if (webLookup) {
+      return await runWebAgent({
+        client, model, instructions: systemPrompt, signal: req.signal,
+        input: turns.map(m => ({
+          role: m.role, content: m.images?.length ? [
+            { type: 'input_text', text: m.text },
+            ...m.images.map(image_url => ({ type: 'input_image' as const, image_url, detail: 'auto' as const })),
+          ] : m.text,
+        })),
+      });
+    }
+    const history: OpenAI.Chat.ChatCompletionMessageParam[] = turns.map(m =>
+      m.role === 'user' && m.images?.length ? {
+        role: 'user', content: [
+          { type: 'text', text: m.text },
+          ...m.images.map(url => ({ type: 'image_url' as const, image_url: { url } })),
+        ],
+      } : { role: m.role, content: m.text }
+    );
+    if (systemPrompt) history.unshift({ role: 'system', content: systemPrompt });
+    const response = await client.chat.completions.create({
+      model: hf ? getHuggingFaceModelId(model) : model, stream: true, messages: history,
+    }, { signal: req.signal }).asResponse();
+    return new StreamingTextResponse(OpenAIStream(response));
+  } catch (error) {
+    const status = error instanceof OpenAI.APIError && error.status ? error.status : 502;
+    return new Response(webLookup
+      ? `Web lookup failed (${status}). Check that this model supports web search and the provider account has access.`
+      : `Chat request failed (${status}). Check the selected model and provider access.`, { status });
+  }
+});

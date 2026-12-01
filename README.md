@@ -1,40 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Chatter
 
-## Getting Started
+Chatter is a private chat and media workspace built with Next.js on Cloudflare Pages. Edge routes handle provider requests. R2 stores conversations, FLUX images, settings, and prompt snippets.
 
-First, run the development server:
+## Run locally
 
-```bash
+Use Node 20.19 or later. Create an ignored `.dev.vars` file containing `AUTH_ADMIN=username:password` and the provider keys you want to use. To configure more accounts, set `AUTH_USERS` to a comma-separated list of `username:password` entries. Use strong passwords.
+
+```sh
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [the local workspace](http://localhost:3000) and sign in. Wrangler supplies a local R2 bucket for development. Provider calls use the configured accounts and can incur charges. On Cloudflare, configure the same secrets and the `CHATTER_DATA` R2 binding in `wrangler.toml`. The login creates a signed, HTTP-only session valid for seven days. Existing users sign in once after upgrading.
 
-The chat API reads provider credentials from server-side environment variables. The
-private Hugging Face Inference Endpoint uses `HF_TOKEN`; its URL can optionally be
-overridden with `HF_ENDPOINT_URL`.
+## Chat and web lookup
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Configure `OPENAI_API_KEY`, `XAI_API_KEY`, or the private Hugging Face endpoint with `HF_TOKEN` and optional `HF_ENDPOINT_URL`. Plain chat supports streaming, image and PDF attachments, custom system prompts, editing, and regeneration.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Select a web-search-capable OpenAI or Grok model and turn on **Web lookup**. For example, ask “Find the latest Cloudflare Workers release and link to its changelog.” Expand **Web activity** to inspect the model’s searches. The answer and its source links are saved with the conversation.
 
-## Learn More
+The Worker starts a Responses API run with the selected model and its hosted web search tool. The provider can refine a search or open a result before answering. The Worker translates tool events and citations into the existing chat stream, forwards cancellation, and enforces a two-minute deadline. The OpenAI request allows three tool calls. The xAI request allows three tool turns, which may contain parallel searches. Search uses the selected provider’s existing key. [OpenAI web search](https://developers.openai.com/api/docs/guides/tools-web-search) · [xAI web search](https://docs.x.ai/developers/tools/web-search)
 
-To learn more about Next.js, take a look at the following resources:
+## Media Studio
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The model selector groups available image and video models. Generation settings follow the selected model. Prompt snippets and older saved FLUX images are available in the studio.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Credential | Models | Output |
+| --- | --- | --- |
+| `GETIMG_API_KEY` | FLUX.1 Schnell on the original getimg.ai v1 endpoint | Saved to the user’s R2 gallery |
+| `GETIMG_V2_API_KEY` | Seedream variants returned by the getimg.ai v2 image catalog, with each model’s supported sizes | Session preview and provider download URL |
+| `OPENAI_API_KEY`, `XAI_API_KEY` | Supported prompt-to-image and prompt-to-video models discovered from each account | Session preview, with polling for video |
 
-## Deploy on Vercel
+getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the v2 key alongside it. Session previews survive switching between Chat and Media Studio. Save the file before closing or reloading the page or before the provider URL expires. [getimg.ai authentication](https://docs.getimg.ai/guides/authentication) · [Model discovery](https://docs.getimg.ai/guides/models)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Checks and Cloudflare build
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```sh
+npm test
+npm run lint
+npx tsc --noEmit
+npm run pages:build
+```

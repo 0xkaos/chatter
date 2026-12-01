@@ -1,11 +1,8 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
-  const url = new URL(request.url);
-  const userId = url.searchParams.get('userId');
+export const GET = withSession(async (request, userId, env) => {
 
   if (!userId) {
     return new Response('User ID required', { status: 400 });
@@ -27,13 +24,12 @@ export async function GET(request: Request) {
     return Response.json(snippets);
   } catch (error) {
     console.error('Error fetching snippets:', error);
-    return Response.json([]);
+    return new Response('Failed to load snippets', { status: 500 });
   }
-}
+});
 
-export async function POST(request: Request) {
-  const { env } = getRequestContext();
-  const { userId, snippets } = await request.json();
+export const POST = withSession(async (request, userId, env) => {
+  const { snippets } = await request.json() as { snippets: string[] };
 
   if (!userId || !Array.isArray(snippets)) {
     return new Response('Invalid data', { status: 400 });
@@ -51,4 +47,4 @@ export async function POST(request: Request) {
     console.error('Error saving snippets:', error);
     return new Response('Failed to save snippets', { status: 500 });
   }
-}
+});

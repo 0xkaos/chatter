@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 interface SidebarProps {
   userId: string;
   currentChatId: string | null;
+  historyVersion: number;
   onSelectChat: (chat: ChatSession) => void;
   onNewChat: () => void;
   onLogout: () => void;
@@ -16,7 +17,7 @@ interface SidebarProps {
   className?: string;
 }
 
-export function Sidebar({ userId, currentChatId, onSelectChat, onNewChat, onLogout, onClose, className }: SidebarProps) {
+export function Sidebar({ userId, currentChatId, historyVersion, onSelectChat, onNewChat, onLogout, onClose, className }: SidebarProps) {
   const [chats, setChats] = useState<ChatSession[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -24,7 +25,7 @@ export function Sidebar({ userId, currentChatId, onSelectChat, onNewChat, onLogo
     try {
       const res = await fetch(`/api/history?userId=${userId}`);
       if (res.ok) {
-        const data = await res.json();
+        const data = await res.json() as ChatSession[];
         setChats(data);
       }
     } catch (error) {
@@ -38,7 +39,7 @@ export function Sidebar({ userId, currentChatId, onSelectChat, onNewChat, onLogo
     if (userId) {
       fetchChats();
     }
-  }, [userId, currentChatId]); // Refresh when chat changes (saved)
+  }, [userId, historyVersion]); // Refresh when chat changes (saved)
 
   const deleteChat = async (e: React.MouseEvent, chatId: string) => {
     e.stopPropagation();

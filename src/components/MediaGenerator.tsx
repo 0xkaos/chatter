@@ -1,16 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, Film, Image as ImageIcon, Send, Square, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Copy, ExternalLink, Film, Image as ImageIcon, Send, Square, Trash2 } from 'lucide-react';
 
-type MediaKind = 'image' | 'video';
-type MediaProvider = 'OpenAI' | 'xAI';
-
-interface MediaModel {
-  id: string;
-  kind: MediaKind;
-  provider: MediaProvider;
-}
+import { FLUX_MODEL, type MediaKind, type MediaProvider, type MediaModelInfo } from '@/lib/media';
+import { PromptSnippets } from './PromptSnippets';
 
 interface MediaResult {
   id: string;
@@ -19,6 +13,7 @@ interface MediaResult {
   prompt: string;
   provider: MediaProvider;
   url: string;
+  saved?: boolean;
 }
 
 interface VideoStatus {
@@ -42,15 +37,20 @@ function wait(ms: number, signal: AbortSignal) {
   });
 }
 
-export function MediaGenerator() {
-  const [models, setModels] = useState<MediaModel[]>([]);
-  const [kind, setKind] = useState<MediaKind>('image');
+export function MediaGenerator({ userId }: { userId: string }) {
+  const [catalogNotice, setCatalogNotice] = useState('');
+  const [models, setModels] = useState<MediaModelInfo[]>([]);
+  const [width, setWidth] = useState(1024);
+  const [height, setHeight] = useState(1024);
+  const [steps, setSteps] = useState(4);
+  const [historyError, setHistoryError] = useState('');
+  const [loadingHistory, setLoadingHistory] = useState(true);
   const [model, setModel] = useState('');
   const [prompt, setPrompt] = useState('');
   const [aspectRatio, setAspectRatio] = useState('1:1');
   const [resolution, setResolution] = useState('1k');
   const [quality, setQuality] = useState('medium');
-  const [duration, setDuration] = useState(5);
+  const [duration, setDuration] = useState(4);
   const [results, setResults] = useState<MediaResult[]>([]);
   const [loadingModels, setLoadingModels] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -59,61 +59,61 @@ export function MediaGenerator() {
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    fetch('/api/media/models')
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch('/api/media/models', { signal })
       .then(async response => {
         if (!response.ok) throw new Error(await response.text());
-        return response.json();
+        setCatalogNotice(response.headers.get('X-Media-Notice') || '');
+        const items: MediaModelInfo[] = await response.json();
+        setModels(items);
+        setModel(items[0]?.id || '');
       })
-      .then((data: MediaModel[]) => {
-        setModels(data);
-        const firstImage = data.find(item => item.kind === 'image');
-        const firstModel = firstImage || data[0];
-        if (firstModel) {
-          setKind(firstModel.kind);
-          setModel(firstModel.id);
-        }
+      .catch(err => { if (!signal.aborted) setError(err.message || 'Unable to load models'); })
+      .finally(() => { if (!signal.aborted) setLoadingModels(false); });
+    fetch('/api/images/history?userId=' + encodeURIComponent(userId), { signal })
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const images: Pick<MediaResult, 'id' | 'url' | 'prompt'>[] = await response.json();
+        setResults(current => [...current, ...images.filter(image => !current.some(r => r.id === image.id)).map(image => ({
+          ...image, saved: true, kind: 'image' as const, model: FLUX_MODEL, provider: 'getimg.ai' as const,
+        }))]);
       })
-      .catch(fetchError => setError(fetchError instanceof Error ? fetchError.message : 'Unable to load media models'))
-      .finally(() => setLoadingModels(false));
+      .catch(() => { if (!signal.aborted) setHistoryError('Could not load saved images.'); })
+      .finally(() => { if (!signal.aborted) setLoadingHistory(false); });
+    return () => { controller.abort(); controllerRef.current?.abort(); };
+  }, [userId]);
 
-    return () => controllerRef.current?.abort();
-  }, []);
-
-  const visibleModels = useMemo(
-    () => models.filter(item => item.kind === kind),
-    [kind, models],
-  );
   const selectedModel = models.find(item => item.id === model);
-  const hasImages = models.some(item => item.kind === 'image');
-  const hasVideos = models.some(item => item.kind === 'video');
-  const aspectRatios = kind === 'image'
+  const kind = selectedModel?.kind || 'image';
+  const flux = model === FLUX_MODEL;
+  const aspectRatios = selectedModel?.aspectRatios ?? (kind === 'image'
     ? ['1:1', '16:9', '9:16', '4:3', '3:4']
-    : selectedModel?.provider === 'OpenAI'
-      ? ['16:9', '9:16']
-      : ['16:9', '9:16', '1:1', '4:3', '3:4'];
+    : selectedModel?.provider === 'OpenAI' ? ['16:9', '9:16'] : ['16:9', '9:16', '1:1', '4:3', '3:4']);
+  const resolutions = selectedModel?.resolutions ?? (kind === 'image' ? ['1k', '2k'] : selectedModel?.provider === 'OpenAI' ? ['720p'] : ['480p', '720p']);
+  const qualities = selectedModel?.qualities || [];
+  const qualityValue = qualities.includes(quality) ? quality : qualities[0];
+  const ratioValue = aspectRatios.includes(aspectRatio) ? aspectRatio : aspectRatios[0];
+  const resolutionValue = resolutions.includes(resolution) ? resolution : resolutions[0];
 
-  const selectKind = (nextKind: MediaKind) => {
-    if (generating) return;
-    setKind(nextKind);
-    const first = models.find(item => item.kind === nextKind);
-    setModel(first?.id || '');
-    setAspectRatio(nextKind === 'image' ? '1:1' : '16:9');
-    setResolution(nextKind === 'image' ? '1k' : first?.provider === 'OpenAI' ? '720p' : '480p');
-    if (nextKind === 'video') setDuration(first?.provider === 'OpenAI' ? 4 : 5);
-    setError('');
-  };
+  function insertPrompt(text: string) {
+    setPrompt(prev => prev ? prev + ' ' + text : text);
+  }
 
-  const selectModel = (nextModelId: string) => {
-    const nextModel = models.find(item => item.id === nextModelId);
-    setModel(nextModelId);
-    if (nextModel?.kind === 'video') {
-      setAspectRatio('16:9');
-      setResolution(nextModel.provider === 'OpenAI' ? '720p' : '480p');
-      setDuration(nextModel.provider === 'OpenAI' ? 4 : 5);
-    } else if (nextModel?.provider === 'xAI') {
-      setResolution('1k');
+  async function removeResult(result: MediaResult) {
+    if (result.saved) {
+      if (!window.confirm('Delete this saved image?')) return;
+      try {
+        const params = new URLSearchParams({ key: result.id, userId });
+        const response = await fetch('/api/images/delete?' + params, { method: 'DELETE' });
+        if (!response.ok) throw new Error();
+      } catch {
+        setError('Could not delete the saved image.');
+        return;
+      }
     }
-  };
+    setResults(current => current.filter(item => item.id !== result.id));
+  }
 
   const pollVideo = async (
     provider: MediaProvider,
@@ -159,9 +159,10 @@ export function MediaGenerator() {
         body: JSON.stringify({
           model,
           prompt: submittedPrompt,
-          aspectRatio,
-          resolution,
-          quality,
+          aspectRatio: ratioValue,
+          resolution: resolutionValue,
+          ...(flux && { userId, width, height, steps }),
+          quality: qualityValue,
           duration,
         }),
       });
@@ -172,6 +173,7 @@ export function MediaGenerator() {
         provider: MediaProvider;
         url?: string;
         requestId?: string;
+        id?: string;
       };
 
       let url = data.url;
@@ -182,9 +184,10 @@ export function MediaGenerator() {
       if (!url) throw new Error('The provider returned no media');
 
       setResults(current => [{
-        id: crypto.randomUUID(),
+        id: data.id || crypto.randomUUID(),
+        saved: flux,
         kind: data.kind,
-        model: submittedModel.id,
+        model: submittedModel.label || submittedModel.id,
         prompt: submittedPrompt,
         provider: data.provider,
         url,
@@ -211,68 +214,59 @@ export function MediaGenerator() {
         <div className="mx-auto max-w-6xl space-y-4">
           <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-800/60 sm:p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="flex rounded-lg bg-gray-200 p-1 dark:bg-gray-900">
-                <button
-                  type="button"
-                  disabled={!hasImages || generating}
-                  onClick={() => selectKind('image')}
-                  className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium transition-colors disabled:opacity-40 ${kind === 'image' ? 'bg-white text-blue-700 shadow-sm dark:bg-gray-700 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400'}`}
-                >
-                  <ImageIcon size={17} /> Image
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasVideos || generating}
-                  onClick={() => selectKind('video')}
-                  className={`flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium transition-colors disabled:opacity-40 ${kind === 'video' ? 'bg-white text-purple-700 shadow-sm dark:bg-gray-700 dark:text-purple-300' : 'text-gray-600 dark:text-gray-400'}`}
-                >
-                  <Film size={17} /> Video
-                </button>
-              </div>
-
               <label className="min-w-0 flex-1 text-xs font-medium text-gray-600 dark:text-gray-300">
                 Model
                 <select
+                  aria-label="Media model"
                   value={model}
-                  disabled={loadingModels || generating || visibleModels.length === 0}
-                  onChange={event => selectModel(event.target.value)}
+                  disabled={loadingModels || generating || models.length === 0}
+                  onChange={event => {
+                    setModel(event.target.value);
+                    setAspectRatio('');
+                    setResolution('');
+                    setDuration(models.find(m => m.id === event.target.value)?.provider === 'OpenAI' ? 4 : 5);
+                    setError('');
+                  }}
                   className="mt-1 h-11 w-full rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-900 dark:text-white sm:text-sm"
                 >
-                  {visibleModels.map(item => (
-                    <option key={item.id} value={item.id}>{item.id} ({item.provider})</option>
-                  ))}
+                  {!models.length && <option>{loadingModels ? 'Loading models…' : 'No media models available'}</option>}
+                  {(['image', 'video'] as const).map(group => {
+                    const items = models.filter(item => item.kind === group);
+                    return items.length > 0 && <optgroup key={group} label={group === 'image' ? 'Images' : 'Video'}>
+                      {items.map(item => <option key={item.id} value={item.id}>{item.label || item.id} ({item.provider})</option>)}
+                    </optgroup>;
+                  })}
                 </select>
               </label>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
+            {flux && <div className="mt-3 grid grid-cols-3 gap-3">
+              {[{ label: 'Width', value: width, set: setWidth }, { label: 'Height', value: height, set: setHeight }, { label: 'Steps', value: steps, set: setSteps }].map(({ label, value, set }) => (
+                <label key={label} className="text-xs font-medium">{label} · {value}{label !== 'Steps' && ' px'}
+                  <input type="range" min={label === 'Steps' ? 1 : 256} max={label === 'Steps' ? 8 : 1024} step={label === 'Steps' ? 1 : 64} value={value} disabled={generating} onChange={e => set(Number(e.target.value))} className="mt-2 w-full" />
+                </label>
+              ))}
+            </div>}
+            {selectedModel && !flux && <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {aspectRatios.length > 0 && <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
                 Aspect ratio
-                <select value={aspectRatio} disabled={generating} onChange={event => setAspectRatio(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
+                <select aria-label="Aspect ratio" value={ratioValue} disabled={generating} onChange={event => setAspectRatio(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
                   {aspectRatios.map(value => <option key={value}>{value}</option>)}
                 </select>
-              </label>
+              </label>}
 
-              {kind === 'image' && selectedModel?.provider === 'OpenAI' ? (
+              {kind === 'image' && selectedModel?.provider === 'OpenAI' ? qualities.length > 0 && (
                 <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
                   Quality
-                  <select value={quality} disabled={generating} onChange={event => setQuality(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
+                  <select value={qualityValue} disabled={generating} onChange={event => setQuality(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
+                    {qualities.map(value => <option key={value}>{value}</option>)}
                   </select>
                 </label>
-              ) : (
+              ) : resolutions.length > 0 && (
                 <label className="text-xs font-medium text-gray-600 dark:text-gray-300">
                   Resolution
-                  <select value={resolution} disabled={generating} onChange={event => setResolution(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
-                    {kind === 'image' ? (
-                      <><option value="1k">1K</option><option value="2k">2K</option></>
-                    ) : selectedModel?.provider === 'OpenAI' ? (
-                      <option value="720p">720p</option>
-                    ) : (
-                      <><option value="480p">480p</option><option value="720p">720p</option></>
-                    )}
+                  <select aria-label="Resolution" value={resolutionValue} disabled={generating} onChange={event => setResolution(event.target.value)} className="mt-1 h-10 w-full rounded-md border border-gray-300 bg-white px-2 dark:border-gray-600 dark:bg-gray-900 dark:text-white">
+                    {resolutions.map(value => <option key={value}>{value}</option>)}
                   </select>
                 </label>
               )}
@@ -289,14 +283,19 @@ export function MediaGenerator() {
                   )}
                 </label>
               )}
-            </div>
+            </div>}
 
-            <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
-              Outputs stay in this browser session only. Provider-hosted URLs can expire, so download anything you want to keep.
-              {kind === 'video' && selectedModel?.provider === 'xAI' && ` Estimated generation cost: about $${(duration * (resolution === '720p' ? 0.07 : 0.05)).toFixed(2)}.`}
-            </p>
+            {selectedModel && <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              {selectedModel.pricePerSecondFrom && <a href={`https://docs.x.ai/developers/models/${selectedModel.id}`} target="_blank" rel="noopener noreferrer" className="mr-2 underline">
+                Estimated cost from ${(selectedModel.pricePerSecondFrom * duration).toFixed(2)}.
+              </a>}
+              {flux ? 'FLUX images are saved to your gallery.' : 'This output stays in your session. Download it before the provider link expires.'}
+            </p>}
+            {catalogNotice && <p className="mt-2 text-xs text-gray-500">{catalogNotice}</p>}
+            <PromptSnippets userId={userId} onInsert={insertPrompt} />
           </div>
 
+          {historyError && <p role="alert" className="text-sm text-red-600">{historyError}</p>}
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300" role="alert">
               {error}
@@ -320,7 +319,7 @@ export function MediaGenerator() {
           {results.length === 0 && !generating ? (
             <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 text-center text-gray-400 dark:border-gray-700">
               {kind === 'image' ? <ImageIcon size={44} className="mb-3 opacity-50" /> : <Film size={44} className="mb-3 opacity-50" />}
-              <p>Your session-only generations will appear here.</p>
+              <p>{loadingHistory ? 'Loading gallery…' : 'Your images and videos will appear here.'}</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
@@ -328,7 +327,7 @@ export function MediaGenerator() {
                 <article key={result.id} className="group overflow-hidden rounded-xl border border-gray-200 bg-gray-50 shadow-sm dark:border-gray-700 dark:bg-gray-800">
                   <div className="flex min-h-56 items-center justify-center bg-black/5 dark:bg-black/20">
                     {result.kind === 'image' ? (
-                      <img src={result.url} alt={result.prompt} className="max-h-[70dvh] w-full object-contain" />
+                      <img loading="lazy" src={result.url} alt={result.prompt} className="max-h-[70dvh] w-full object-contain" />
                     ) : (
                       <video src={result.url} controls playsInline preload="metadata" className="max-h-[70dvh] w-full bg-black" />
                     )}
@@ -338,10 +337,11 @@ export function MediaGenerator() {
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <span className="min-w-0 truncate text-xs text-gray-500">{result.model} · {result.provider}</span>
                       <div className="flex shrink-0 gap-1">
-                        <a href={result.url} target="_blank" rel="noopener noreferrer" className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700" aria-label="Open media in new tab">
+                        <button type="button" onClick={() => insertPrompt(result.prompt)} className="p-2" title="Use prompt" aria-label="Use prompt"><Copy size={16} /></button>
+                        <a href={result.url} download={result.url.startsWith('data:') ? 'generated-image.jpg' : undefined} target="_blank" rel="noopener noreferrer" className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700" aria-label={result.url.startsWith('data:') ? 'Download image' : 'Open media in new tab'}>
                           <ExternalLink size={17} />
                         </a>
-                        <button type="button" onClick={() => setResults(current => current.filter(item => item.id !== result.id))} className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40" aria-label="Remove from session">
+                        <button type="button" onClick={() => removeResult(result)} className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40" aria-label={result.saved ? "Delete saved image" : "Remove from session"}>
                           <Trash2 size={17} />
                         </button>
                       </div>
@@ -360,7 +360,7 @@ export function MediaGenerator() {
             value={prompt}
             onChange={event => setPrompt(event.target.value)}
             disabled={generating || !model}
-            maxLength={selectedModel?.provider === 'xAI' && kind === 'image' ? 1024 : 4000}
+            maxLength={flux ? undefined : selectedModel?.provider === 'xAI' && kind === 'image' ? 1024 : 4000}
             placeholder={kind === 'image' ? 'Describe the image you want…' : 'Describe the video you want…'}
             className="max-h-40 min-h-12 min-w-0 flex-1 resize-y rounded-lg border border-gray-300 bg-transparent p-3 text-base focus:outline-none focus:ring-2 focus:ring-purple-500 disabled:opacity-60 dark:border-gray-700 dark:text-white"
             rows={2}
@@ -371,7 +371,7 @@ export function MediaGenerator() {
               }
             }}
           />
-          <button type="submit" disabled={!prompt.trim() || !model || generating} className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-purple-600 px-4 text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="submit" aria-label="Generate media" disabled={!prompt.trim() || !model || generating} className="flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-purple-600 px-4 text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-50">
             <Send size={18} /><span className="hidden sm:inline">Generate</span>
           </button>
         </div>

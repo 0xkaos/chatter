@@ -34,7 +34,7 @@ export async function convertPdfToImages(file: File): Promise<string[]> {
     canvas.width = viewport.width;
 
     if (context) {
-      await page.render({ canvasContext: context, viewport }).promise;
+      await page.render({ canvas, canvasContext: context, viewport }).promise;
       images.push(canvas.toDataURL('image/jpeg', 0.8));
     }
   }

@@ -1,11 +1,8 @@
-import { getRequestContext } from '@cloudflare/next-on-pages';
+import { withSession } from '@/lib/with-session';
 
 export const runtime = 'edge';
 
-export async function GET(request: Request) {
-  const { env } = getRequestContext();
-  const url = new URL(request.url);
-  const userId = url.searchParams.get('userId');
+export const GET = withSession(async (request, userId, env) => {
 
   if (!userId) {
     return new Response('User ID required', { status: 400 });
@@ -30,11 +27,10 @@ export async function GET(request: Request) {
     console.error('Error fetching settings:', error);
     return new Response('Failed to fetch settings', { status: 500 });
   }
-}
+});
 
-export async function POST(request: Request) {
-  const { env } = getRequestContext();
-  const { userId, settings } = await request.json();
+export const POST = withSession(async (request, userId, env) => {
+  const { settings } = await request.json() as { settings: Record<string, unknown> };
 
   if (!userId || !settings) {
     return new Response('User ID and settings required', { status: 400 });
@@ -51,7 +47,7 @@ export async function POST(request: Request) {
     let existingSettings = {};
     const existingFile = await env.CHATTER_DATA.get(key);
     if (existingFile) {
-      existingSettings = await existingFile.json();
+      existingSettings = await existingFile.json<Record<string, unknown>>();
     }
 
     const newSettings = { ...existingSettings, ...settings };
@@ -62,4 +58,4 @@ export async function POST(request: Request) {
     console.error('Error saving settings:', error);
     return new Response('Failed to save settings', { status: 500 });
   }
-}
+});
