@@ -1,4 +1,5 @@
 import { withSession } from '@/lib/with-session';
+import { galleryImage } from '@/lib/image-storage';
 
 export const runtime = 'edge';
 
@@ -21,18 +22,7 @@ export const GET = withSession(async (request, userId, env) => {
       objects.push(...page.objects);
       cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
-    const images = objects.map(obj => {
-      // Extract timestamp from key: users/userId/images/TIMESTAMP_ID.png
-      const filename = obj.key.split('/').pop() || '';
-      const timestamp = parseInt(filename.split('_')[0]) || 0;
-      
-      return {
-        id: obj.key,
-        url: `/api/images/view?key=${encodeURIComponent(obj.key)}`,
-        prompt: obj.customMetadata?.prompt || 'No prompt',
-        createdAt: timestamp
-      };
-    });
+    const images = objects.map(obj => galleryImage(obj.key, obj.customMetadata));
 
     // Sort by newest first
     images.sort((a, b) => b.createdAt - a.createdAt);

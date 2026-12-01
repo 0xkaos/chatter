@@ -1,4 +1,5 @@
 import { FLUX_MODEL, isSeedream, type MediaModelInfo } from './media';
+import { saveGeneratedImage, type ProviderImage } from './image-storage';
 
 export async function listSeedreamModels(key: string): Promise<MediaModelInfo[]> {
   const response = await fetch('https://api.getimg.ai/v2/models?type=image', {
@@ -31,7 +32,7 @@ export async function generateGetimg(body: GetimgRequest, env: CloudflareEnv, us
   const flux = model === FLUX_MODEL;
   const key = flux ? env.GETIMG_API_KEY || process.env.GETIMG_API_KEY : env.GETIMG_V2_API_KEY || process.env.GETIMG_V2_API_KEY;
   if (!key) return new Response(`Configure ${flux ? 'GETIMG_API_KEY' : 'GETIMG_V2_API_KEY'} for this model`, { status: 503 });
-  if (flux && !env.CHATTER_DATA) return new Response('Image storage is unavailable', { status: 503 });
+  if (!env.CHATTER_DATA) return new Response('Image storage is unavailable', { status: 503 });
 
   const { width = 1024, height = 1024, steps = 4 } = body;
   if (flux && (![width, height].every(n => Number.isInteger(n) && n >= 256 && n <= 1024 && n % 64 === 0)
@@ -49,25 +50,7 @@ export async function generateGetimg(body: GetimgRequest, env: CloudflareEnv, us
   if (!response.ok) {
     return new Response(`getimg.ai generation failed (${response.status}): ${await response.text()}`, { status: response.status });
   }
-  if (!flux) {
-    const data = await response.json() as { data?: { url?: string }[] };
-    const url = data.data?.[0]?.url;
-    if (!url || !url.startsWith('https://')) return new Response('getimg.ai returned no image URL', { status: 502 });
-    return Response.json({ kind: 'image', provider: 'getimg.ai', model, url });
-  }
-
-  const { image } = await response.json() as { image?: string };
-  if (!image) return new Response('getimg.ai returned no image', { status: 502 });
-  const bytes = Uint8Array.from(atob(image), c => c.charCodeAt(0));
-  const createdAt = Date.now();
-  const id = `users/${userId}/images/${createdAt}_${crypto.randomUUID()}.png`;
-  // R2 custom metadata has a 2 KiB limit, including keys.
-  const storedPrompt = new TextDecoder().decode(new TextEncoder().encode(prompt).slice(0, 1800));
-  await env.CHATTER_DATA!.put(id, bytes, {
-    httpMetadata: { contentType: 'image/png' }, customMetadata: { prompt: storedPrompt },
-  });
-  return Response.json({
-    kind: 'image', provider: 'getimg.ai', model, id, createdAt, prompt,
-    url: `/api/images/view?key=${encodeURIComponent(id)}`,
-  });
+  const data = await response.json() as { image?: string; data?: ProviderImage[] };
+  return saveGeneratedImage(env.CHATTER_DATA, userId, { model, prompt, provider: 'getimg.ai' },
+    flux ? { b64_json: data.image } : data.data?.[0], signal);
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Copy, ExternalLink, Film, Image as ImageIcon, Send, Square, Trash2 } from 'lucide-react';
+import { Copy, Download, ExternalLink, Film, Image as ImageIcon, Send, Square, Trash2 } from 'lucide-react';
 
 import { FLUX_MODEL, type MediaKind, type MediaProvider, type MediaModelInfo } from '@/lib/media';
 import { PromptSnippets } from './PromptSnippets';
@@ -13,7 +13,6 @@ interface MediaResult {
   prompt: string;
   provider: MediaProvider;
   url: string;
-  saved?: boolean;
 }
 
 interface VideoStatus {
@@ -71,13 +70,11 @@ export function MediaGenerator({ userId }: { userId: string }) {
       })
       .catch(err => { if (!signal.aborted) setError(err.message || 'Unable to load models'); })
       .finally(() => { if (!signal.aborted) setLoadingModels(false); });
-    fetch('/api/images/history?userId=' + encodeURIComponent(userId), { signal })
+    fetch('/api/images/history', { signal })
       .then(async response => {
         if (!response.ok) throw new Error();
-        const images: Pick<MediaResult, 'id' | 'url' | 'prompt'>[] = await response.json();
-        setResults(current => [...current, ...images.filter(image => !current.some(r => r.id === image.id)).map(image => ({
-          ...image, saved: true, kind: 'image' as const, model: FLUX_MODEL, provider: 'getimg.ai' as const,
-        }))]);
+        const images: MediaResult[] = await response.json();
+        setResults(current => [...current, ...images.filter(image => !current.some(r => r.id === image.id))]);
       })
       .catch(() => { if (!signal.aborted) setHistoryError('Could not load saved images.'); })
       .finally(() => { if (!signal.aborted) setLoadingHistory(false); });
@@ -101,10 +98,10 @@ export function MediaGenerator({ userId }: { userId: string }) {
   }
 
   async function removeResult(result: MediaResult) {
-    if (result.saved) {
+    if (result.kind === 'image') {
       if (!window.confirm('Delete this saved image?')) return;
       try {
-        const params = new URLSearchParams({ key: result.id, userId });
+        const params = new URLSearchParams({ key: result.id });
         const response = await fetch('/api/images/delete?' + params, { method: 'DELETE' });
         if (!response.ok) throw new Error();
       } catch {
@@ -144,7 +141,6 @@ export function MediaGenerator({ userId }: { userId: string }) {
     if (!model || !prompt.trim() || generating || !selectedModel) return;
 
     const submittedPrompt = prompt.trim();
-    const submittedModel = selectedModel;
     const controller = new AbortController();
     controllerRef.current = controller;
     setGenerating(true);
@@ -161,37 +157,26 @@ export function MediaGenerator({ userId }: { userId: string }) {
           prompt: submittedPrompt,
           aspectRatio: ratioValue,
           resolution: resolutionValue,
-          ...(flux && { userId, width, height, steps }),
+          ...(flux && { width, height, steps }),
           quality: qualityValue,
           duration,
         }),
       });
       if (!response.ok) throw new Error(await response.text());
 
-      const data = await response.json() as {
-        kind: MediaKind;
-        provider: MediaProvider;
-        url?: string;
-        requestId?: string;
-        id?: string;
-      };
-
-      let url = data.url;
+      const data = await response.json() as
+        | (MediaResult & { kind: 'image' })
+        | { kind: 'video'; model: string; provider: MediaProvider; requestId: string };
+      let result: MediaResult;
       if (data.kind === 'video') {
         if (!data.requestId) throw new Error('The provider returned no video job ID');
-        url = await pollVideo(data.provider, data.requestId, controller.signal);
+        const url = await pollVideo(data.provider, data.requestId, controller.signal);
+        result = { kind: 'video', id: data.requestId, model: data.model, provider: data.provider, prompt: submittedPrompt, url };
+      } else {
+        if (!data.id || !data.url) throw new Error('The server returned no saved image');
+        result = data;
       }
-      if (!url) throw new Error('The provider returned no media');
-
-      setResults(current => [{
-        id: data.id || crypto.randomUUID(),
-        saved: flux,
-        kind: data.kind,
-        model: submittedModel.label || submittedModel.id,
-        prompt: submittedPrompt,
-        provider: data.provider,
-        url,
-      }, ...current]);
+      setResults(current => [result, ...current.filter(item => item.id !== result.id)]);
       setProgress(100);
     } catch (generationError) {
       if (!(generationError instanceof DOMException && generationError.name === 'AbortError')) {
@@ -289,7 +274,7 @@ export function MediaGenerator({ userId }: { userId: string }) {
               {selectedModel.pricePerSecondFrom && <a href={`https://docs.x.ai/developers/models/${selectedModel.id}`} target="_blank" rel="noopener noreferrer" className="mr-2 underline">
                 Estimated cost from ${(selectedModel.pricePerSecondFrom * duration).toFixed(2)}.
               </a>}
-              {flux ? 'FLUX images are saved to your gallery.' : 'This output stays in your session. Download it before the provider link expires.'}
+              {kind === 'image' ? 'Images are saved to your gallery.' : 'Videos stay in this session. Download them before the provider link expires.'}
             </p>}
             {catalogNotice && <p className="mt-2 text-xs text-gray-500">{catalogNotice}</p>}
             <PromptSnippets userId={userId} onInsert={insertPrompt} />
@@ -335,13 +320,16 @@ export function MediaGenerator({ userId }: { userId: string }) {
                   <div className="p-3">
                     <p className="line-clamp-3 text-sm text-gray-700 dark:text-gray-200">{result.prompt}</p>
                     <div className="mt-3 flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-xs text-gray-500">{result.model} · {result.provider}</span>
+                      <span className="min-w-0 truncate text-xs text-gray-500">{models.find(item => item.id === result.model)?.label || result.model} · {result.provider}</span>
                       <div className="flex shrink-0 gap-1">
                         <button type="button" onClick={() => insertPrompt(result.prompt)} className="p-2" title="Use prompt" aria-label="Use prompt"><Copy size={16} /></button>
-                        <a href={result.url} download={result.url.startsWith('data:') ? 'generated-image.jpg' : undefined} target="_blank" rel="noopener noreferrer" className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700" aria-label={result.url.startsWith('data:') ? 'Download image' : 'Open media in new tab'}>
+                        {result.kind === 'image' && <a href={result.url} download={result.id.split('/').pop()} className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700" aria-label="Download image">
+                          <Download size={17} />
+                        </a>}
+                        <a href={result.url} target="_blank" rel="noopener noreferrer" className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700" aria-label="Open media in new tab">
                           <ExternalLink size={17} />
                         </a>
-                        <button type="button" onClick={() => removeResult(result)} className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40" aria-label={result.saved ? "Delete saved image" : "Remove from session"}>
+                        <button type="button" onClick={() => removeResult(result)} className="flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/40" aria-label={result.kind === 'image' ? "Delete saved image" : "Remove from session"}>
                           <Trash2 size={17} />
                         </button>
                       </div>

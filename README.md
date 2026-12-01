@@ -1,6 +1,6 @@
 # Chatter
 
-Chatter is a private chat and media workspace built with Next.js on Cloudflare Pages. Edge routes handle provider requests. R2 stores conversations, FLUX images, settings, and prompt snippets.
+Chatter is a private chat and media workspace built with Next.js on Cloudflare Pages. Edge routes handle provider requests. R2 stores conversations, generated images, settings, and prompt snippets.
 
 ## Run locally
 
@@ -23,15 +23,15 @@ The Worker starts a Responses API run with the selected model and its hosted web
 
 ## Media Studio
 
-The model selector groups available image and video models. Generation settings follow the selected model. Prompt snippets and older saved FLUX images are available in the studio.
+The model selector groups available image and video models. Generation settings follow the selected model. Images from every model are saved alongside older FLUX generations in the signed-in user’s R2 gallery. Videos stay available during the session. Download them before reloading or before the provider URL expires.
 
 | Credential | Models | Output |
 | --- | --- | --- |
 | `GETIMG_API_KEY` | FLUX.1 Schnell on the original getimg.ai v1 endpoint | Saved to the user’s R2 gallery |
-| `GETIMG_V2_API_KEY` | Seedream variants returned by the getimg.ai v2 image catalog, with each model’s supported sizes | Session preview and provider download URL |
-| `OPENAI_API_KEY`, `XAI_API_KEY` | Supported prompt-to-image and prompt-to-video models discovered from each account | Session preview, with polling for video |
+| `GETIMG_V2_API_KEY` | Seedream variants returned by the getimg.ai v2 image catalog, with each model’s supported sizes | Saved to the user’s R2 gallery |
+| `OPENAI_API_KEY`, `XAI_API_KEY` | Supported prompt-to-image and prompt-to-video models discovered from each account | Images saved to R2. Session preview with polling for video. |
 
-getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the v2 key alongside it. Session previews survive switching between Chat and Media Studio. Save the file before closing or reloading the page or before the provider URL expires. [getimg.ai authentication](https://docs.getimg.ai/guides/authentication) · [Model discovery](https://docs.getimg.ai/guides/models)
+getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the v2 key alongside it. [getimg.ai authentication](https://docs.getimg.ai/guides/authentication) · [Model discovery](https://docs.getimg.ai/guides/models)
 
 ## Checks and Cloudflare build
 

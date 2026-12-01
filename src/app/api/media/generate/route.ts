@@ -1,5 +1,6 @@
 import { withSession } from '@/lib/with-session';
 import { generateGetimg } from '@/lib/getimg';
+import { saveGeneratedImage, type ProviderImage } from '@/lib/image-storage';
 import { FLUX_MODEL, getMediaModelInfo } from '@/lib/media';
 
 export const runtime = 'edge';
@@ -65,6 +66,7 @@ export const POST = withSession(async (request, userId, env) => {
   const aspectRatio = body.aspectRatio || '1:1';
 
   if (modelInfo.kind === 'image') {
+    if (!env.CHATTER_DATA) return new Response('Image storage is unavailable', { status: 503 });
     const isXAI = modelInfo.provider === 'xAI';
     const response = await fetch(
       isXAI ? 'https://api.x.ai/v1/images/generations' : 'https://api.openai.com/v1/images/generations',
@@ -97,17 +99,9 @@ export const POST = withSession(async (request, userId, env) => {
       return new Response(`${modelInfo.provider} image generation failed: ${error}`, { status: response.status });
     }
 
-    const data = await response.json() as {
-      data?: Array<{ url?: string; b64_json?: string }>;
-      output_format?: string;
-    };
-    const image = data.data?.[0];
-    const url = image?.url || (image?.b64_json
-      ? `data:image/${data.output_format || 'jpeg'};base64,${image.b64_json}`
-      : '');
-
-    if (!url) return new Response('The provider returned no image', { status: 502 });
-    return Response.json({ kind: 'image', provider: modelInfo.provider, model, url });
+    const data = await response.json() as { data?: ProviderImage[] };
+    return saveGeneratedImage(env.CHATTER_DATA, userId, { model, prompt, provider: modelInfo.provider },
+      data.data?.[0], request.signal);
   }
 
   const duration = Math.max(1, Math.min(15, Math.round(body.duration || 5)));
