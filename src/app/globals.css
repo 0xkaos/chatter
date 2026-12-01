@@ -28,6 +28,53 @@ body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
+@layer components {
+  .chat-markdown {
+    max-width: 74ch;
+    overflow-wrap: anywhere;
+    @apply leading-relaxed;
+  }
+
+  .chat-markdown :where(p, ul, ol, blockquote, pre, hr, .overflow-x-auto) {
+    margin-block: 0.75em;
+  }
+
+  .chat-markdown :where(h1, h2, h3, h4, h5, h6) {
+    margin-block: 1.25em 0.4em;
+    @apply font-semibold leading-tight tracking-tight;
+  }
+
+  .chat-markdown h1 { @apply text-2xl; }
+  .chat-markdown h2 { @apply text-xl; }
+  .chat-markdown h3 { @apply text-lg; }
+  .chat-markdown p { white-space: pre-line; }
+  .chat-markdown > :first-child { margin-top: 0; }
+  .chat-markdown > :last-child { margin-bottom: 0; }
+
+  .chat-markdown ul { @apply list-disc pl-6; }
+  .chat-markdown ol { @apply list-decimal pl-6; }
+  .chat-markdown li + li { margin-top: 0.25em; }
+  .chat-markdown li > :where(ul, ol) { margin-block: 0.25em; }
+  .chat-markdown li > ul { list-style-type: circle; }
+
+  .chat-markdown a {
+    @apply text-blue-700 underline decoration-blue-300 underline-offset-2 hover:decoration-current dark:text-blue-300 dark:decoration-blue-500;
+  }
+
+  .chat-markdown hr { @apply border-gray-300 dark:border-gray-600; }
+  .chat-markdown blockquote { @apply border-l-2 border-gray-400 pl-4 text-gray-700 dark:text-gray-300; }
+  .chat-markdown code { font-family: var(--font-geist-mono), monospace; }
+  .chat-markdown :not(pre) > code { @apply rounded bg-black/5 px-1 py-0.5 text-[0.9em] dark:bg-white/10; }
+  .chat-markdown pre {
+    overflow-wrap: normal;
+    @apply overflow-x-auto rounded-lg bg-gray-900 p-3 text-sm leading-relaxed text-gray-100 dark:bg-gray-950;
+  }
+
+  .chat-markdown table { @apply w-full text-sm; }
+  .chat-markdown :where(th, td) { @apply border border-gray-300 px-3 py-2 align-top dark:border-gray-600; }
+  .chat-markdown th { @apply bg-black/5 font-semibold dark:bg-white/5; }
+}
+
 button,
 input,
 select,

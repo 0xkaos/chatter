@@ -1,10 +1,10 @@
 'use client';
 
 import { useChat } from 'ai/react';
+import dynamic from 'next/dynamic';
 import { useState, useEffect, useRef } from 'react';
 import { Sidebar } from '@/components/Sidebar';
 import { Login } from '@/components/Login';
-import { AgentAnswer } from '@/components/AgentAnswer';
 import { supportsWebLookup } from '@/lib/web-lookup';
 import type { Message } from 'ai';
 import { MediaGenerator } from '@/components/MediaGenerator';
@@ -13,6 +13,8 @@ import { Settings, Menu, ListFilter, X, MessageSquare, Globe, Film, RotateCcw, P
 import { convertFileToBase64, convertPdfToImages } from '@/lib/file-utils';
 
 export const runtime = 'edge';
+
+const AgentAnswer = dynamic(() => import('@/components/AgentAnswer').then(module => module.AgentAnswer));
 
 export default function Chat() {
   const [userId, setUserId] = useState<string | null>(null);
