@@ -9,12 +9,14 @@ import { supportsWebLookup } from '@/lib/web-lookup';
 import type { Message } from 'ai';
 import { MediaGenerator } from '@/components/MediaGenerator';
 import { ChatSession } from '@/lib/types';
-import { Settings, Menu, ListFilter, X, MessageSquare, Globe, Film, RotateCcw, Pencil, Check, Paperclip, Square } from 'lucide-react';
+import { Settings, Menu, ListFilter, X, MessageSquare, Globe, Film, BookOpen, RotateCcw, Pencil, Check, Paperclip, Square } from 'lucide-react';
 import { convertFileToBase64, convertPdfToImages } from '@/lib/file-utils';
 
 export const runtime = 'edge';
 
 const AgentAnswer = dynamic(() => import('@/components/AgentAnswer').then(module => module.AgentAnswer));
+const StoryWorkshop = dynamic(() => import('@/components/StoryWorkshop').then(module => module.StoryWorkshop));
+type WorkspaceTab = 'chat' | 'media' | 'stories';
 
 export default function Chat() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -30,8 +32,9 @@ export default function Chat() {
 function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void }) {
   const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false); // Default closed on mobile
-  const [activeTab, setActiveTab] = useState<'chat' | 'media'>('chat');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('chat');
   const [studioOpened, setStudioOpened] = useState(false);
+  const [storiesOpened, setStoriesOpened] = useState(false);
   const [webLookup, setWebLookup] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [historyVersion, setHistoryVersion] = useState(0);
@@ -294,8 +297,9 @@ function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void 
     setIsSidebarOpen(open => !open);
   };
 
-  const selectTab = (tab: 'chat' | 'media') => {
+  const selectTab = (tab: WorkspaceTab) => {
     if (tab === 'media') setStudioOpened(true);
+    if (tab === 'stories') setStoriesOpened(true);
     setActiveTab(tab);
     closeChatPopouts();
     if (window.innerWidth < 768) setIsSidebarOpen(false);
@@ -375,6 +379,10 @@ function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void 
           >
             <Film size={16} />
             Media Studio
+          </button>
+          <button type="button" onClick={() => selectTab('stories')}
+            className={`flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-md p-1 text-xs font-medium ${activeTab === 'stories' ? 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-gray-800'}`}>
+            <BookOpen size={16} />Stories
           </button>
         </div>
         <Sidebar
@@ -684,8 +692,7 @@ function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void 
             </div>
           </>
         )}
-        {studioOpened && (
-          <div className={activeTab === 'media' ? 'flex h-full min-w-0 flex-col' : 'hidden'}>
+        {activeTab !== 'chat' && (
             <header className="z-10 flex h-14 shrink-0 items-center justify-between border-b border-gray-200 bg-white px-4 dark:border-gray-800 dark:bg-gray-900">
               <div className="flex min-w-0 items-center gap-2">
                 <button
@@ -698,12 +705,14 @@ function Workspace({ userId, onLogout }: { userId: string; onLogout: () => void 
                 >
                   <Menu size={20} />
                 </button>
-                <div className="truncate font-semibold text-gray-800 dark:text-white">Media Studio</div>
+                <h1 className="truncate font-semibold text-gray-800 dark:text-white">{activeTab === 'stories' ? 'Hebrew story workshop' : 'Media Studio'}</h1>
               </div>
             </header>
-            <MediaGenerator userId={userId} />
-          </div>
         )}
+        {studioOpened && <div className={activeTab === 'media' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><MediaGenerator userId={userId} /></div>}
+        {storiesOpened && <div className={activeTab === 'stories' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+          <StoryWorkshop userId={userId} defaultModel={selectedModel} models={visibleModels} loadingModels={loadingModels} />
+        </div>}
       </main>
     </div>
   );

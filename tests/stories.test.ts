@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { bilingualText, defaultReferences, readerExport, readStoryOutput, storyMessages, storyRequest, type Story } from '../src/lib/stories';
+
+const references = { ...defaultReferences, characters: 'Tamar fixes things.', scenes: 'A courtyard.', priorStories: 'They already fixed the gate.' };
+const story: Story = {
+  id: '12345678-1234-4123-9123-123456789012', title: 'The bell', hebrewTitle: 'הַפַּעֲמוֹן',
+  english: 'Tamar listens.\nShe hears a bell.\n\nThe door opens.',
+  hebrew: 'תָּמָר מַקְשִׁיבָה.\nהִיא שׁוֹמַעַת פַּעֲמוֹן.\n\nהַדֶּלֶת נִפְתַּחַת.',
+  events: 'A bell leads Tamar to the courtyard door.',
+};
+
+test('English drafting includes editorial references and only the approved title and event note from the archive', () => {
+  const input = storyRequest.parse({ stage: 'english', model: 'writing', references, brief: 'A new visitor' });
+  const [system, user] = storyMessages(input, [story]);
+  assert.ok(system.content.includes(references.instructions));
+  assert.deepEqual(JSON.parse(user.content), {
+    characters: references.characters, scenes: references.scenes, priorStories: references.priorStories,
+    approvedEvents: [{ title: story.title, events: story.events }], brief: 'A new visitor',
+  });
+});
+
+test('Hebrew translation uses the edited English and returns only the translation and a proposed event note', () => {
+  const english = 'Tamar opens the gate.';
+  const input = storyRequest.parse({ stage: 'hebrew', model: 'writing', references, title: 'The gate', english });
+  const [, user] = storyMessages(input, [story]);
+  assert.deepEqual(JSON.parse(user.content), { characters: references.characters, scenes: references.scenes, title: 'The gate', english });
+  const translation = { hebrewTitle: 'השער', hebrew: 'תמר פותחת את השער.', events: 'Tamar opens the gate.' };
+  assert.deepEqual(readStoryOutput('hebrew', JSON.stringify({ ...translation, english: 'Unexpected rewrite.' })), translation);
+  assert.equal(readStoryOutput('hebrew', '{"hebrew":"בלבד"}'), null);
+  assert.equal(readStoryOutput('english', 'No draft'), null);
+  assert.deepEqual(readStoryOutput('english', '```json\n{"title":"A","english":"A line."}\n```'), { title: 'A', english: 'A line.' });
+});
+
+test('reader export pairs titles and every sentence in Hebrew-first order, including niqqud and page breaks', () => {
+  const result = readerExport({ ...story, english: story.english.replace(/\n/g, '\r\n') });
+  assert.equal(result.filename, 'the-bell.txt');
+  assert.equal(result.text, [
+    '# 1', 'הַפַּעֲמוֹן\tThe bell', '# 2', 'תָּמָר מַקְשִׁיבָה.\tTamar listens.',
+    'הִיא שׁוֹמַעַת פַּעֲמוֹן.\tShe hears a bell.', '# 3', 'הַדֶּלֶת נִפְתַּחַת.\tThe door opens.', '',
+  ].join('\n'));
+  assert.equal(bilingualText(story), [story.title, story.english, story.hebrewTitle, story.hebrew].join('\n\n'));
+});
+
+test('a missing page, sentence or title prevents a misaligned export', () => {
+  assert.match(readerExport({ ...story, hebrew: 'אחד' }).error || '', /page breaks/);
+  assert.match(readerExport({ ...story, hebrew: 'אחד\n\nשתיים' }).error || '', /page 2 to export \(2 in English, 1 in Hebrew\)/);
+  assert.match(readerExport({ ...story, hebrewTitle: ' ' }).error || '', /title/);
+});

@@ -33,6 +33,14 @@ The model selector groups available image and video models. Generation settings 
 
 getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the v2 key alongside it. [getimg.ai authentication](https://docs.getimg.ai/guides/authentication) · [Model discovery](https://docs.getimg.ai/guides/models)
 
+## Hebrew story workshop
+
+Open **Stories** and choose a writing model. Under **Writing references**, edit the system prompt, paste character and scene cards, and add earlier stories or plot notes. **Save references** keeps them in your account’s R2 workspace. The default asks for beginner Modern Hebrew with niqqud.
+
+Enter a story brief and choose **Draft English**, or paste your own draft. Edit the English title and sentences, then choose **Translate edited English**. Both languages and the proposed event note are editable. **Save story** archives the full bilingual story in R2. Future English drafts receive the saved titles and event notes along with your references. Open a library entry to revise its text or change what the next draft remembers. Work in progress survives a refresh in the same browser tab.
+
+**Copy bilingual text** gives you the English followed by the Hebrew. **Export reader text** downloads a UTF-8 file for the Alephbetical Hebrew story library’s `content/<slug>.txt`. Page 1 pairs the titles. In the body, a blank line starts a page and each line pairs one Hebrew sentence with its English sentence. The reader’s illustrated publishing process also requires the corresponding PDF, attribution, word lookups and a book entry in its build script.
+
 ## Checks and Cloudflare build
 
 ```sh

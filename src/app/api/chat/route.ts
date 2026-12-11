@@ -1,7 +1,7 @@
 import { OpenAIStream, StreamingTextResponse, type Message } from 'ai';
 import OpenAI from 'openai';
 import { withSession } from '@/lib/with-session';
-import { getHuggingFaceBaseURL, getHuggingFaceModelId, isHuggingFaceSelectorId } from '@/lib/huggingface';
+import { chatProvider } from '@/lib/chat-provider';
 import { runWebAgent } from '@/lib/web-agent';
 import { supportsWebLookup } from '@/lib/web-lookup';
 
@@ -23,16 +23,11 @@ export const POST = withSession(async (req, userId, env) => {
   if (typeof model !== 'string' || !messages.every(m => m && typeof m.content === 'string')) {
     return new Response('Invalid model or messages', { status: 400 });
   }
-  const hf = isHuggingFaceSelectorId(model);
-  const xai = !hf && model.startsWith('grok-');
-  const key = hf ? env.HF_TOKEN || process.env.HF_TOKEN : xai ? env.XAI_API_KEY || process.env.XAI_API_KEY : env.OPENAI_API_KEY || process.env.OPENAI_API_KEY;
-  if (!key) return new Response('The selected model provider is not configured', { status: 503 });
+  const provider = chatProvider(model, env);
+  if (!provider) return new Response('The selected model provider is not configured', { status: 503 });
   if (webLookup && !supportsWebLookup(model)) return new Response('Choose a web-search-capable OpenAI or Grok model', { status: 400 });
 
-  const client = new OpenAI({
-    apiKey: key,
-    baseURL: hf ? getHuggingFaceBaseURL(env.HF_ENDPOINT_URL || process.env.HF_ENDPOINT_URL) : xai ? 'https://api.x.ai/v1' : undefined,
-  });
+  const { client, modelId } = provider;
   const turns = messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => {
     const attached = m.experimental_attachments?.filter(a => a.contentType?.startsWith('image/')).map(a => a.url);
     const legacy = (m.data as { images?: string[] } | undefined)?.images;
@@ -62,7 +57,7 @@ export const POST = withSession(async (req, userId, env) => {
     );
     if (systemPrompt) history.unshift({ role: 'system', content: systemPrompt });
     const response = await client.chat.completions.create({
-      model: hf ? getHuggingFaceModelId(model) : model, stream: true, messages: history,
+      model: modelId, stream: true, messages: history,
     }, { signal: req.signal }).asResponse();
     return new StreamingTextResponse(OpenAIStream(response));
   } catch (error) {
