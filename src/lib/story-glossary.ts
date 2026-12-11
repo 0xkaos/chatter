@@ -22,6 +22,9 @@ export type Glossary = z.infer<typeof glossarySchema>;
 export type GlossLine = Glossary['lines'][number];
 export type Bilingual = { title: string; hebrewTitle: string; english: string; hebrew: string; glossary?: Glossary };
 export const ready = (entry: Pick<Word, 'reading' | 'en'> | undefined) => Boolean(entry?.reading.trim() && entry.en.trim());
+export function completeLookups(glossary: Glossary) {
+  return glossary.words.every(ready) && glossary.lines.every(line => line.uses.every(ready));
+}
 const seedMap = new Map<string, Word>(seed.map(([word, reading, en]) => {
   const key = wordKey(word);
   return [key, { word: key, reading, en }];
@@ -162,15 +165,22 @@ const answerSchema = z.object({
 });
 export type GlossAnswer = z.infer<typeof answerSchema>;
 
-export function readGlossAnswer(batch: Batch, value: unknown): GlossAnswer | null {
+export function validateGlossAnswer(batch: Batch, value: unknown): { answer: GlossAnswer } | { error: string } {
   const result = answerSchema.safeParse(value);
-  if (!result.success) return null;
+  if (!result.success) return { error: 'Use the required tuple format and supply both a nonempty transliteration and a nonempty English meaning.' };
   const missing = new Set(batch.forms.flatMap((word, id) => ready(word) ? [] : [id]));
-  for (const [id] of result.data.defaults) if (!missing.delete(id)) return null;
-  if (missing.size) return null;
+  for (const [id] of result.data.defaults) if (!missing.delete(id)) return { error: `Default ${id} is repeated or was not requested. Use each missingFormId exactly once.` };
+  if (missing.size) return { error: `Supply the missing defaults for form IDs ${[...missing].join(', ')}.` };
   const targets = new Set(batch.lines.flatMap((l, n) => l.targets.map(([at]) => n + '/' + at)));
-  for (const [n, at] of result.data.exceptions) if (!targets.delete(n + '/' + at)) return null;
-  return result.data;
+  for (const [n, at] of result.data.exceptions) if (!targets.delete(n + '/' + at)) {
+    return { error: `Exception [${n},${at}] is repeated or does not match a target token on that line.` };
+  }
+  return { answer: result.data };
+}
+
+export function readGlossAnswer(batch: Batch, value: unknown): GlossAnswer | null {
+  const result = validateGlossAnswer(batch, value);
+  return 'answer' in result ? result.answer : null;
 }
 
 export function applyGlossAnswer(glossary: Glossary, { batch, positions }: ReturnType<typeof nextGlossBatch>, answer: GlossAnswer, mode: GlossMode = 'targeted'): Glossary {

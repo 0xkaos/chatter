@@ -1,19 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Copy, Download, Plus } from 'lucide-react';
+import { BookOpen, Copy, Plus } from 'lucide-react';
 import { bilingualText, defaultReferences, readerExport, storyWriteCondition, type Story, type StoryReferences, type StoryWorkspace } from '@/lib/stories';
 
 import { visualPages, type Illustration } from '@/lib/story-art';
 import { StoryCards } from './StoryCards';
 import { StoryIllustrations } from './StoryIllustrations';
 import { StoryVocabulary } from './StoryVocabulary';
-import { applyGlossAnswer, finalGlossBatch, importReaderWords, nextGlossBatch, readGlossAnswer, rememberVocabulary, storyGlossary, type Glossary, type GlossMode } from '@/lib/story-glossary';
+import { applyGlossAnswer, completeLookups, finalGlossBatch, importReaderWords, readGlossAnswer, rememberVocabulary, storyGlossary } from '@/lib/story-glossary';
+import { exportIllustratedReader, pendingIllustrationPages } from '@/lib/illustrated-reader';
 import { useStoryImages, type RunArt } from './StoryImages';
 import { input, button, primary, panel } from './story-controls';
 
 type Draft = Story & { brief: string; translatedFrom: string };
-type Operation = 'english' | 'hebrew' | 'art' | 'review' | 'images' | 'glossary' | 'saving' | 'savingReferences';
+type Operation = 'english' | 'hebrew' | 'art' | 'review' | 'images' | 'glossary' | 'export' | 'saving' | 'savingReferences';
 type Feedback = { text: string; error?: boolean; references?: boolean };
 type Model = { id: string; label?: string; provider: string };
 
@@ -49,7 +50,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   const [references, setReferences] = useState<StoryReferences>(defaultReferences);
   const [writeCondition, setWriteCondition] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
-  const [glossStatus, setGlossStatus] = useState('');
+  const [readerStatus, setReaderStatus] = useState<Feedback | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -84,6 +85,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
 
   const archived = workspace?.stories.find(s => s.id === draft.id);
   const glossary = useMemo(() => storyGlossary(draft, workspace?.vocabulary), [draft, workspace?.vocabulary]);
+  const wordsReady = (glossary.finalReviewed || !glossary.words.length) && completeLookups(glossary);
+  const pendingArt = pendingIllustrationPages(draft);
   const changedReferences = workspace && JSON.stringify(workspace.references) !== JSON.stringify(references);
   const unnamedCard = references.cards?.some(c => !c.name.trim());
   function changeReferences(patch: Partial<StoryReferences>) {
@@ -92,6 +95,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     if (!feedback?.error) setFeedback(null);
   }
   function updatePage(page: Illustration) {
+    setReaderStatus(null);
     setDraft(current => ({ ...current, illustrationModel: current.illustrationModel || images.model?.id,
       illustrations: [...(current.illustrations || []).filter(p => p.page !== page.page), page].sort((a, b) => a.page - b.page) }));
   }
@@ -110,8 +114,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   const exportFile = readerExport(draft);
   const canSave = draft.title.trim() && draft.english.trim() && draft.hebrew.trim() && draft.events.trim();
   function edit(field: Exclude<keyof Draft, 'illustrations' | 'glossary'>, value: string) {
-    setReview(null);
-    setGlossStatus('');
+    if (['title', 'hebrewTitle', 'english', 'hebrew'].includes(field)) setReview(null);
+    setReaderStatus(null);
     setDraft(current => ({ ...current, [field]: value }));
     if (!feedback?.error) setFeedback(null);
   }
@@ -124,7 +128,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       || Boolean(archived && draft.illustrationModel !== archived.illustrationModel);
     if (changed && !window.confirm('Replace the unsaved draft in this tab?')) return;
     setReview(null);
-    setGlossStatus('');
+    setReaderStatus(null);
     setDraft(next);
     if (!feedback?.error) setFeedback(null);
     editor.current?.scrollIntoView({ block: 'start' });
@@ -159,7 +163,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       && !window.confirm('Replace the Hebrew translation and event note using the current English?')) return;
     if (stage === 'art' && draft.illustrations?.some(p => p.prompt) && !window.confirm('Replace the page prompts and card selections? Images for matching pages will be kept.')) return;
     const controller = new AbortController();
-    active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReview(null); setGlossStatus('');
+    active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReaderStatus(null);
+    if (stage !== 'art') setReview(null);
     async function ask<T>(step: string, payload: Record<string, unknown>): Promise<T> {
       const response = await fetch('/api/stories/generate', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
@@ -193,36 +198,25 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     finally { active.current = null; setBusy(null); }
   }
 
-  function updateGlossary(value: Glossary) {
-    setDraft(current => ({ ...current, glossary: value }));
-  }
-
-  async function fillGlossary(mode: GlossMode) {
-    if (busy || !model || !exportFile.text || !workspace) return;
+  async function generateLookups() {
+    if (busy || active.current || !model || !exportFile.text || !glossary.words.length) return;
     const controller = new AbortController();
-    active.current = controller; setBusy('glossary'); setFeedback(null);
-    let current = glossary;
+    active.current = controller; setBusy('glossary'); setReaderStatus(null);
     try {
-      for (;;) {
-        const next = mode === 'final' ? finalGlossBatch(current) : nextGlossBatch(current);
-        if (!next.positions.length) break;
-        const count = next.batch.lines.length;
-        setGlossStatus(mode === 'final' ? 'Reading the whole story and checking its vocabulary…' : `Checking word lookups in ${count} ${count === 1 ? 'sentence' : 'distinct sentences'}…`);
-        const response = await fetch('/api/stories/glossary', {
-          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model, mode, batch: next.batch }),
-        });
-        if (!response.ok) throw new Error(await response.text() || 'Word lookups failed.');
-        const answer = readGlossAnswer(next.batch, await response.json());
-        if (!answer) throw new Error('The returned lookups did not match the requested words.');
-        controller.signal.throwIfAborted();
-        current = applyGlossAnswer(current, next, answer, mode);
-        updateGlossary(current);
-        if (mode === 'final') break;
-      }
-      setGlossStatus('Word lookups are ready to review.');
+      const plan = finalGlossBatch(glossary);
+      const response = await fetch('/api/stories/glossary', {
+        method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, mode: 'final', batch: plan.batch, reviewNotes: review || [] }),
+      });
+      if (!response.ok) throw new Error(await response.text() || 'Word lookup generation failed.');
+      const answer = readGlossAnswer(plan.batch, await response.json());
+      if (!answer) throw new Error('The returned word lookups were incomplete. Try generating them again.');
+      controller.signal.throwIfAborted();
+      const result = applyGlossAnswer(glossary, plan, answer, 'final');
+      if (!completeLookups(result)) throw new Error('Some word lookups are missing. Try generating them again.');
+      setDraft(current => ({ ...current, glossary: result }));
     } catch (error) {
-      setGlossStatus(controller.signal.aborted ? 'Stopped. Completed lookups are in the draft.' : (error as Error).message);
+      setReaderStatus(controller.signal.aborted ? { text: 'Word generation canceled.' } : { text: (error as Error).message, error: true });
     } finally { active.current = null; setBusy(null); }
   }
 
@@ -243,10 +237,10 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       const saved = workspace.vocabulary || [];
       const vocabulary = importReaderWords(JSON.parse(await file.text()), saved);
       const added = vocabulary.length - saved.length;
-      if (added) await persist({ ...workspace, vocabulary }, `Added ${added} ${added === 1 ? 'word' : 'words'} to your workshop vocabulary.`);
-      else setFeedback({ text: 'These words are already in your workshop vocabulary.' });
+      if (added) await persist({ ...workspace, vocabulary }, `Added ${added} ${added === 1 ? 'word' : 'words'} to your workshop vocabulary.`, 'savingReferences');
+      else setFeedback({ text: 'These words are already in your workshop vocabulary.', references: true });
     } catch (error) {
-      setFeedback({ text: error instanceof SyntaxError ? 'Choose a vocabulary JSON file from the reader.' : (error as Error).message, error: true });
+      setFeedback({ text: error instanceof SyntaxError ? 'Choose a vocabulary JSON file from the reader.' : (error as Error).message, error: true, references: true });
     }
   }
 
@@ -255,12 +249,20 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     if (await persist({ ...workspace, stories: workspace.stories.filter(s => s.id !== draft.id) }, 'Story deleted.')) { setDraft(blankDraft()); setReview(null); }
   }
 
-  function download() {
-    if (!exportFile.text) return;
-    const url = URL.createObjectURL(new Blob([exportFile.text], { type: 'text/plain;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url; link.download = exportFile.filename; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function downloadReader() {
+    if (busy || active.current || !wordsReady || !exportFile.text) return;
+    const controller = new AbortController();
+    active.current = controller; setBusy('export'); setReaderStatus(null);
+    try {
+      const file = await exportIllustratedReader({ ...draft, glossary }, controller.signal);
+      controller.signal.throwIfAborted();
+      const url = URL.createObjectURL(file.blob), link = document.createElement('a');
+      link.href = url; link.download = file.filename; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setReaderStatus({ text: `Exported ${file.filename}.` });
+    } catch (error) {
+      setReaderStatus(controller.signal.aborted ? { text: 'Export canceled.' } : { text: (error as Error).message, error: true });
+    } finally { active.current = null; setBusy(null); }
   }
 
   async function copy() {
@@ -307,6 +309,13 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
               }} />
           </label>)}
           <StoryCards references={references} change={changeReferences} images={images} run={runArt} />
+          <details className="sm:col-span-2">
+            <summary className="cursor-pointer text-sm font-medium">Import reader vocabulary</summary>
+            <label className="mt-2 block text-sm">Saved vocabulary JSON from the reader
+              <input type="file" accept=".json,application/json" className="mt-1 block max-w-full text-sm" disabled={needsReload}
+                onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importVocabulary(file); }} />
+            </label>
+          </details>
           <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
             <button type="button" className={button} disabled={!changedReferences || needsReload || unnamedCard}
               onClick={() => persist({ ...workspace, references }, 'Writing references saved.', 'savingReferences')}>
@@ -323,17 +332,17 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
           <label className="block text-sm font-medium">Story brief
             <textarea className={input} rows={2} dir="auto" placeholder="What should happen in this story?" value={draft.brief} onChange={e => edit('brief', e.target.value)} />
           </label>
-          <button type="button" className={primary} disabled={!model || !workspace || needsReload} onClick={() => generate('english')}>
-            {busy === 'english' ? 'Drafting English…' : 'Draft English'}
-          </button>
-          <button type="button" className={button + ' ml-2'} disabled={!model || !workspace || needsReload} onClick={() => generate('bilingual')}>Draft both languages</button>
-          <p className="text-sm text-gray-600 dark:text-gray-300">Use one sentence per line and a blank line between pages in both languages.</p>
+          <p className="text-sm text-gray-600 dark:text-gray-300">Read the English draft, translate it to Hebrew, then illustrate the pages. Generate word lookups once the story is final.</p>
           <div className="grid gap-5 md:grid-cols-2">
             {(['english', 'hebrew'] as const).map(lang => {
               const he = lang === 'hebrew';
               const name = he ? 'Hebrew' : 'English';
               const title = he ? 'hebrewTitle' : 'title';
               return <div key={lang} className="space-y-3">
+                {he ? <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.title.trim() || !workspace}
+                  onClick={() => generate('hebrew')}>{busy === 'hebrew' ? 'Translating…' : 'Translate to Hebrew'}</button>
+                  : <button type="button" className={primary} disabled={!model || !workspace || needsReload} onClick={() => generate('english')}>
+                    {busy === 'english' ? 'Drafting English…' : 'Draft English'}</button>}
                 <label className="block text-sm font-medium">{name} title
                   <input className={input} lang={he ? 'he' : 'en'} dir={he ? 'rtl' : 'ltr'} value={draft[title]} onChange={e => edit(title, e.target.value)} />
                 </label>
@@ -344,42 +353,42 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
               </div>;
             })}
           </div>
-          <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.title.trim() || !workspace}
-            onClick={() => generate('hebrew')}>{busy === 'hebrew' ? 'Translating…' : 'Translate edited English'}</button>
+          <p className="text-sm text-gray-600 dark:text-gray-300">Use one sentence per line and a blank line between pages in both languages.</p>
           {draft.translatedFrom && draft.translatedFrom !== englishSource(draft) && <p className="text-sm text-amber-800 dark:text-amber-300">
             The English has changed. Review the Hebrew and event note before saving.
           </p>}
-          <label className="block text-sm font-medium">Event note
-            <textarea className={input} rows={2} value={draft.events} dir="auto" placeholder="Who did what, and how did it end? Future drafts use this note." onChange={e => edit('events', e.target.value)} />
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.hebrew.trim() || !draft.title.trim()} onClick={() => generate('review')}>{busy === 'review' ? 'Reviewing…' : 'Review language and repetition'}</button>
-            <button type="button" className={primary} disabled={!canSave || !workspace || needsReload} onClick={saveStory}>Save story</button>
-            <button type="button" className={button} disabled={!draft.english.trim() || !draft.hebrew.trim()} onClick={copy}><Copy size={15} />Copy bilingual text</button>
-            <button type="button" className={button} disabled={!exportFile.text} onClick={download}><Download size={15} />Export reader text</button>
-            {archived && <button type="button" className={button} disabled={needsReload} onClick={removeStory}>Delete story</button>}
-          </div>
-          {review && <div role="status" className="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900"><h3 className="font-semibold">Editorial review</h3>
-            {review.length ? <ul className="mt-1 list-disc space-y-1 pl-5">{review.map((note, i) => <li key={i}>{note}</li>)}</ul> : <p>The reviewer flagged no issues.</p>}</div>}
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">Story notes and writing tools</summary>
+            <div className="mt-3 space-y-3">
+              <label className="block text-sm font-medium">Event note
+                <textarea className={input} rows={2} value={draft.events} dir="auto" placeholder="Who did what, and how did it end? Future drafts use this note." onChange={e => edit('events', e.target.value)} />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={button} disabled={!model || !workspace || needsReload} onClick={() => generate('bilingual')}>Draft both languages</button>
+                <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.hebrew.trim() || !draft.title.trim()} onClick={() => generate('review')}>{busy === 'review' ? 'Reviewing…' : 'Review language and repetition'}</button>
+                <button type="button" className={button} disabled={!draft.english.trim() || !draft.hebrew.trim()} onClick={copy}><Copy size={15} />Copy bilingual text</button>
+                {archived && <button type="button" className={button} disabled={needsReload} onClick={removeStory}>Delete story</button>}
+              </div>
+              {review && <div role="status" className="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-900"><h3 className="font-semibold">Editorial review</h3>
+                {review.length ? <ul className="mt-1 list-disc space-y-1 pl-5">{review.map((note, i) => <li key={i}>{note}</li>)}</ul> : <p>The reviewer flagged no issues.</p>}</div>}
+            </div>
+          </details>
+          <button type="button" className={button} disabled={!canSave || !workspace || needsReload} onClick={saveStory}>Save story</button>
+          {draft.hebrew.trim() && !draft.events.trim() && <p className="text-sm">Add an event note in Story notes to save this story to the library.</p>}
           {draft.hebrew.trim() && exportFile.error && <p className="text-sm text-amber-800 dark:text-amber-300">{exportFile.error}</p>}
         </fieldset>
-        {(busy && busy !== 'saving' && busy !== 'savingReferences') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
+        {(busy === 'english' || busy === 'hebrew' || busy === 'review' || busy === 'art' || busy === 'images') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
       </section>
 
-      <StoryVocabulary key={draft.id} glossary={glossary} update={value => { updateGlossary(value); setGlossStatus(''); }}
-        fill={fillGlossary} disabled={Boolean(busy) || !workspace} canGenerate={Boolean(workspace && model && exportFile.text)} running={busy === 'glossary'} status={glossStatus}
-        stop={() => active.current?.abort()} />
-      <StoryIllustrations story={{ ...draft, glossary }} references={references} images={images} busy={Boolean(busy)} planning={busy === 'art'} model={model} run={runArt}
+      <StoryIllustrations story={draft} references={references} images={images} busy={Boolean(busy)} planning={busy === 'art'} model={model} run={runArt}
         update={updatePage} plan={() => generate('art')} stop={() => active.current?.abort()} />
+      {draft.hebrew.trim() && <StoryVocabulary ready={wordsReady} wordCount={glossary.words.length} pendingArt={pendingArt}
+        alignmentError={exportFile.error} modelAvailable={Boolean(model)} busy={busy === 'glossary' ? 'generating' : busy === 'export' ? 'exporting' : busy ? 'other' : null}
+        status={readerStatus} generate={generateLookups} download={downloadReader} stop={() => active.current?.abort()} />}
       {!feedback?.references && saveFeedback}
 
       <section className={panel}>
         <h2 className="flex items-center gap-2 font-semibold"><BookOpen size={18} />Story library and event log</h2>
-        <label className="mt-3 block text-sm font-medium">Import reader vocabulary
-          <input type="file" accept=".json,application/json" className="mt-1 block max-w-full text-sm" disabled={!workspace || Boolean(busy) || needsReload}
-            onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importVocabulary(file); }} />
-        </label>
-        <p className="mt-1 text-xs">Use the vocabulary download from the reader’s Add a story page to bring in previously published words. Existing workshop entries keep their meanings.</p>
         {workspace?.stories.length ? <ul className="mt-3 divide-y divide-gray-200 dark:divide-gray-700">
           {workspace.stories.map(story => <li key={story.id} className="flex items-start justify-between gap-4 py-3">
             <div><h3 className="font-medium">{story.title}</h3><p className="mt-1 whitespace-pre-line text-sm text-gray-600 dark:text-gray-300">{story.events}</p></div>

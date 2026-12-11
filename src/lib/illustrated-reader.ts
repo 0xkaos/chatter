@@ -1,9 +1,15 @@
 import { readerExport, type Story } from './stories';
 import { visualPages } from './story-art';
-import { ready, storyGlossary, wordKey } from './story-glossary';
+import { completeLookups, storyGlossary, wordKey } from './story-glossary';
 
 function escape(text: string) {
   return text.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+export function pendingIllustrationPages(story: Pick<Story, 'title' | 'english' | 'illustrations'>) {
+  const pages = visualPages(story.title, story.english);
+  return (story.illustrations || []).filter(art => art.page <= pages.length && (art.prompt.trim() || art.imageId)
+    && (!art.imageId || art.source !== pages[art.page - 1])).map(art => art.page);
 }
 
 export async function exportIllustratedReader(story: Story, signal: AbortSignal) {
@@ -12,14 +18,15 @@ export async function exportIllustratedReader(story: Story, signal: AbortSignal)
   const english = visualPages(story.title, story.english);
   const hebrew = visualPages(story.hebrewTitle, story.hebrew);
   const glossary = storyGlossary(story);
-  const defaults = new Map(glossary.words.filter(ready).map(w => [w.word, w]));
+  if (!completeLookups(glossary)) throw new Error('Generate word lookups before exporting the reader.');
+  const defaults = new Map(glossary.words.map(w => [w.word, w]));
   const lines = new Map(glossary.lines.map(l => [l.page + '/' + l.line, l]));
   const popovers = new Map<string, { id: string; markup: string }>();
   function hebrewRow(text: string, page: number, sentence: number) {
     const line = lines.get(page + '/' + sentence);
     return text.trim().split(/\s+/u).map((token, at) => {
       const word = wordKey(token);
-      const use = line?.uses.find(u => u.at === at && ready(u));
+      const use = line?.uses.find(u => u.at === at);
       const entry = use || defaults.get(word);
       if (!entry) return escape(token);
       const key = JSON.stringify([word, entry.reading, entry.en]);

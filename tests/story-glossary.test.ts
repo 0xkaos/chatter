@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyGlossAnswer, changeUse, changeWord, finalGlossBatch, importReaderWords, nextGlossBatch, readGlossAnswer,
   rememberVocabulary, storyGlossary, wordKey } from '../src/lib/story-glossary';
-import { exportIllustratedReader } from '../src/lib/illustrated-reader';
+import { exportIllustratedReader, pendingIllustrationPages } from '../src/lib/illustrated-reader';
 
 const book = { title: 'Itai', hebrewTitle: 'אִיתַי', english: 'A barber sees a book.', hebrew: 'ספר רוֹאֶה ספר.' };
 const base = storyGlossary(book);
@@ -138,4 +138,23 @@ test('offline HTML embeds one default per word, marks only exceptions, and safel
   assert.equal(JSON.parse(match[1]).find((v:{word:string})=>v.word==='ספר').en,'book </script> & "volume"');
   assert.equal(html.match(/data-word-index=/g)?.length,1);
   assert.match(html,/data-word-index="0" data-reading="sapar" data-en="a barber"/);
+});
+
+test('the reader export only packages prepared words and artwork and never calls the definer', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network call'); });
+  const story = { ...book, id: crypto.randomUUID(), events: 'Meet a barber.' };
+  const signal = new AbortController().signal;
+  await assert.rejects(exportIllustratedReader(story, signal), /Generate word lookups/);
+  const glossary = applyGlossAnswer(base, next, parsed);
+  const prepared = { ...story, glossary };
+  const unfinished = changeUse(glossary, 1, 0, { en: 'barber', reading: '' });
+  await assert.rejects(exportIllustratedReader({ ...story, glossary: unfinished }, signal), /Generate word lookups/);
+  const art = { page: 2, source: book.english, prompt: 'Draw a barber.', cardIds: [] };
+  assert.deepEqual(pendingIllustrationPages({ ...prepared, illustrations: [art] }), [2]);
+  const proof = await exportIllustratedReader({ ...prepared, illustrations: [art] }, signal);
+  assert.doesNotMatch(await proof.blob.text(), /<img /);
+  assert.deepEqual(pendingIllustrationPages({ ...prepared, illustrations: [{ ...art, imageId: 'saved.png', source: 'Previous text' }] }), [2]);
+  const file = await exportIllustratedReader(prepared, signal);
+  assert.match(await file.blob.text(), /data-en="a barber"/);
+  assert.equal(fetch.mock.callCount(), 0);
 });
