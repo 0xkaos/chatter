@@ -6,6 +6,7 @@ import { bilingualText, defaultReferences, readerExport, storyWriteCondition, ty
 
 import { visualPages, type Illustration } from '@/lib/story-art';
 import { StoryCards } from './StoryCards';
+import { StoryBriefCards } from './StoryBriefCards';
 import { StoryIllustrations } from './StoryIllustrations';
 import { StoryVocabulary } from './StoryVocabulary';
 import { applyGlossAnswer, completeLookups, finalGlossBatch, importReaderWords, readGlossAnswer, rememberVocabulary, storyGlossary } from '@/lib/story-glossary';
@@ -113,7 +114,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   };
   const exportFile = readerExport(draft);
   const canSave = draft.title.trim() && draft.english.trim() && draft.hebrew.trim() && draft.events.trim();
-  function edit(field: Exclude<keyof Draft, 'illustrations' | 'glossary'>, value: string) {
+  function edit(field: Exclude<keyof Draft, 'illustrations' | 'glossary' | 'briefCards'>, value: string) {
     if (['title', 'hebrewTitle', 'english', 'hebrew'].includes(field)) setReview(null);
     setReaderStatus(null);
     setDraft(current => ({ ...current, [field]: value }));
@@ -121,8 +122,9 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   }
 
   function openDraft(next: Draft) {
-    const fields = ['title', 'english', 'hebrewTitle', 'hebrew', 'events'] as const;
-    const changed = fields.some(key => draft[key] !== (archived?.[key] || '')) || Boolean(draft.brief && !archived)
+    const fields = ['title', 'english', 'hebrewTitle', 'hebrew', 'events', 'brief'] as const;
+    const changed = fields.some(key => draft[key] !== (archived?.[key] || ''))
+      || (['characters', 'scenes'] as const).some(key => JSON.stringify(draft.briefCards?.[key]) !== JSON.stringify(archived?.briefCards?.[key]))
       || JSON.stringify(draft.illustrations || []) !== JSON.stringify(archived?.illustrations || [])
       || JSON.stringify(draft.glossary) !== JSON.stringify(archived?.glossary)
       || Boolean(archived && draft.illustrationModel !== archived.illustrationModel);
@@ -176,7 +178,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     try {
       let title = draft.title, english = draft.english;
       if (newEnglish) {
-        ({ title, english } = await ask<Pick<Story, 'title' | 'english'>>('english', { brief: draft.brief }));
+        ({ title, english } = await ask<Pick<Story, 'title' | 'english'>>('english', { brief: draft.brief, briefCards: draft.briefCards }));
         setDraft(current => ({ ...current, title, english, translatedFrom: '', hebrewTitle: '', hebrew: '', events: '', illustrations: [], glossary: undefined }));
       }
       if (stage === 'bilingual' || stage === 'hebrew') {
@@ -222,7 +224,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
 
   async function saveStory() {
     if (!workspace || !canSave) return;
-    const { brief, translatedFrom, ...fields } = draft;
+    const { translatedFrom, ...fields } = draft;
     const story = { ...fields, glossary };
     const stories = archived ? workspace.stories.map(s => s.id === story.id ? story : s) : [story, ...workspace.stories];
     const vocabulary = rememberVocabulary(workspace.vocabulary || [], glossary, archived?.glossary);
@@ -329,9 +331,11 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
 
       <section ref={editor} className={panel}>
         <fieldset disabled={Boolean(busy)} className="space-y-4">
-          <label className="block text-sm font-medium">Story brief
-            <textarea className={input} rows={2} dir="auto" placeholder="What should happen in this story?" value={draft.brief} onChange={e => edit('brief', e.target.value)} />
-          </label>
+          <div>
+            <label htmlFor="story-brief" className="block text-sm font-medium">Story brief</label>
+            <textarea id="story-brief" className={input} rows={2} dir="auto" placeholder="What should happen in this story?" value={draft.brief} onChange={e => edit('brief', e.target.value)} />
+          </div>
+          <StoryBriefCards references={references} selection={draft.briefCards} change={briefCards => setDraft(current => ({ ...current, briefCards }))} />
           <p className="text-sm text-gray-600 dark:text-gray-300">Read the English draft, translate it to Hebrew, then illustrate the pages. Generate word lookups once the story is final.</p>
           <div className="grid gap-5 md:grid-cols-2">
             {(['english', 'hebrew'] as const).map(lang => {
@@ -392,7 +396,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
         {workspace?.stories.length ? <ul className="mt-3 divide-y divide-gray-200 dark:divide-gray-700">
           {workspace.stories.map(story => <li key={story.id} className="flex items-start justify-between gap-4 py-3">
             <div><h3 className="font-medium">{story.title}</h3><p className="mt-1 whitespace-pre-line text-sm text-gray-600 dark:text-gray-300">{story.events}</p></div>
-            <button type="button" className={button} disabled={Boolean(busy)} aria-label={'Open ' + story.title} onClick={() => openDraft({ ...story, brief: '', translatedFrom: englishSource(story) })}>Open</button>
+            <button type="button" className={button} disabled={Boolean(busy)} aria-label={'Open ' + story.title} onClick={() => openDraft({ ...story, brief: story.brief || '', translatedFrom: englishSource(story) })}>Open</button>
           </li>)}
         </ul> : <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">{workspace ? 'Save a story to include its event note in future English drafts.' : needsReload ? 'Story library unavailable.' : 'Loading story library…'}</p>}
       </section>

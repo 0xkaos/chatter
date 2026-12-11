@@ -50,7 +50,9 @@ Importing a matching name updates its writing notes. The optional final `Visual:
 
 To organize an existing object such as a bicycle, open its scene card, choose **Use as prop**, choose its **Home scene**, and **Save references**. Its notes, reference image and selections on earlier pages carry over. For a new object, open the scene and choose **Add prop**. Props can also stay under **Unassigned props**, including after their home scene is removed.
 
-Enter a brief and choose **Draft English**. Read it, choose **Translate to Hebrew**, and read the translation. Both texts stay editable and the draft survives a refresh in the same tab. If you want a second opinion, open **Story notes and writing tools** and choose **Review language and repetition**. It checks the bilingual draft against the saved event log. You can also edit the proposed event note there.
+Under **Story brief**, **Characters** and **Scenes** each default to **Writer’s choice**. Check the cards you want featured in the English draft, or choose **None** to skip that category’s references. You can include your general notes with a selection. A chosen scene brings its linked props into the writer’s reference material. Unassigned props are available in any setting. **Save story** keeps the brief and its choices so you can reopen them later.
+
+Choose **Draft English**, read it, then choose **Translate to Hebrew** and read the translation. Both texts stay editable and the draft survives a refresh in the same tab. If you want a second opinion, open **Story notes and writing tools** and choose **Review language and repetition**. It checks the bilingual draft against the saved event log. You can also edit the proposed event note there.
 
 ### Illustrating a story
 
