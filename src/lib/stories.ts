@@ -11,7 +11,11 @@ export const defaultReferences = {
 
 const referencesSchema = z.object({
   instructions: z.string(), characters: z.string(), scenes: z.string(), priorStories: z.string(),
-  cards: z.array(cardSchema).optional(), style: z.string().optional(), styleImageId: z.string().optional(),
+  cards: z.array(cardSchema).refine(cards => {
+    const scenes = new Set(cards.filter(card => card.kind === 'scene').map(card => card.id));
+    return cards.every(card => !card.sceneId || (card.kind === 'prop' && scenes.has(card.sceneId)));
+  }, 'Choose an existing scene for each linked prop.').optional(),
+  style: z.string().optional(), styleImageId: z.string().optional(),
 });
 export type StoryReferences = z.infer<typeof referencesSchema>;
 
@@ -56,32 +60,38 @@ type StoryRequest = z.infer<typeof storyRequest>;
 
 export function storyMessages(request: StoryRequest, library: Story[]) {
   const { instructions, priorStories, cards = [] } = request.references;
-  const cardText = (kind: 'character' | 'scene', legacy: string) => [legacy, ...cards.filter(c => c.kind === kind)
-    .map(c => [c.name, c.notes, c.visual].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
-  const characters = cardText('character', request.references.characters);
-  const scenes = cardText('scene', request.references.scenes);
   if (request.stage === 'art') {
     const sources = visualPages(request.title, request.english);
     return [
-      { role: 'system' as const, content: 'Art-direct a watercolor beginner reader. Plan one silent illustration per numbered page, including a cover. Ground each scene in its exact story beat. Keep recurring physical details, props and spatial relationships consistent. Vary framing and poses when the action changes. Choose only cards visibly present on that page; use their exact supplied IDs. Return JSON {"pages":[{"page":1,"prompt":"concise visible action, setting and composition","cardIds":[]}]}. Include every page once in order. Style and selected card descriptions will be attached separately.' },
+      { role: 'system' as const, content: 'Art-direct a watercolor beginner reader. Plan one silent illustration per numbered page, including a cover. Ground each scene in its exact story beat. Keep recurring physical details, props and spatial relationships consistent. Vary framing and poses when the action changes. Choose only cards visibly present on that page; use their exact supplied IDs. A prop’s sceneId identifies its usual setting. Select each visible prop individually, including when a character carries it elsewhere. Return JSON {"pages":[{"page":1,"prompt":"concise visible action, setting and composition","cardIds":[]}]}. Include every page once in order. Style and selected card descriptions will be attached separately.' },
       { role: 'user' as const, content: JSON.stringify({ style: request.references.style || watercolorStyle, characters: request.references.characters, scenes: request.references.scenes,
-        cards: cards.map(({ id, kind, name, notes, visual }) => ({ id, kind, name, notes, visual })), pages: sources.map((text, i) => ({ page: i + 1, text })) }) },
+        cards: cards.map(({ id, kind, name, notes, visual, sceneId }) => ({ id, kind, name, notes, visual, sceneId })), pages: sources.map((text, i) => ({ page: i + 1, text })) }) },
     ];
   }
+  const cardText = (kind: 'character' | 'scene', legacy: string) => [legacy, ...cards.filter(c => c.kind === kind)
+    .map(c => [c.name, c.notes, c.visual].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+  const sceneNames = new Map(cards.filter(c => c.kind === 'scene').map(c => [c.id, c.name]));
+  const props = cards.filter(c => c.kind === 'prop').map(c => ({
+    name: c.name, notes: c.notes, visual: c.visual, scene: sceneNames.get(c.sceneId ?? ''),
+  }));
+  const writingCards = {
+    characters: cardText('character', request.references.characters), scenes: cardText('scene', request.references.scenes),
+    ...(props.length > 0 && { props }),
+  };
   if (request.stage === 'review') {
     return [
       { role: 'system' as const, content: 'Review this beginner Modern Hebrew reader for its human editor. Compare its plot and resolution with the prior events and pasted stories. Distinguish useful repetition of vocabulary from recycled plots or filler. Check line alignment, meaning, niqqud when requested, agreement, level, and character continuity. Return JSON {"notes":["Page number or quoted phrase, specific issue, and a practical suggestion"]}. Report only material issues, at most five. Return an empty list if none. Leave the text untouched.' },
-      { role: 'user' as const, content: JSON.stringify({ instructions, characters, scenes, priorStories, title: request.title, english: request.english, hebrew: request.hebrew, hebrewTitle: request.hebrewTitle,
+      { role: 'user' as const, content: JSON.stringify({ instructions, ...writingCards, priorStories, title: request.title, english: request.english, hebrew: request.hebrew, hebrewTitle: request.hebrewTitle,
         approvedEvents: library.filter(s => s.id !== request.id).map(({ title, events }) => ({ title, events })) }) },
     ];
   }
   const system = [instructions, request.stage === 'english'
-    ? 'Draft an original beginner reader story in English first. Follow the brief and the supplied character and scene cards. Compare the premise, main action and outcome with the prior stories and approved event log. Choose different events, while allowing recurring characters, places and vocabulary. Aim for three to five short pages unless the editor specifies a length. Write one sentence per line and a blank line between pages. Omit page numbers. Return only JSON with string fields "title" and "english".'
+    ? 'Draft an original beginner reader story in English first. Follow the brief and use the supplied character, scene and prop cards where relevant. Compare the premise, main action and outcome with the prior stories and approved event log. Choose different events, while allowing recurring characters, places and vocabulary. Aim for three to five short pages unless the editor specifies a length. Write one sentence per line and a blank line between pages. Omit page numbers. Return only JSON with string fields "title" and "english".'
     : 'Translate the editor’s English title and story into beginner Modern Hebrew. Preserve the events, names, meaning and order. Translate each sentence on its own matching line and preserve blank lines between pages. Also write a brief factual event note in English that identifies who did what, the turning point and the outcome for a future writer. Return only JSON with string fields "hebrewTitle", "hebrew" and "events".',
   ].filter(Boolean).join('\n\n');
   const context = request.stage === 'english'
-    ? { characters, scenes, priorStories, approvedEvents: library.map(({ title, events }) => ({ title, events })), brief: request.brief }
-    : { characters, scenes, title: request.title, english: request.english };
+    ? { ...writingCards, priorStories, approvedEvents: library.map(({ title, events }) => ({ title, events })), brief: request.brief }
+    : { ...writingCards, title: request.title, english: request.english };
   return [{ role: 'system' as const, content: system }, { role: 'user' as const, content: JSON.stringify(context) }];
 }
 

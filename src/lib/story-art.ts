@@ -2,10 +2,32 @@ import { z } from 'zod';
 
 export const watercolorStyle = 'Simple storybook watercolor on warm ivory paper, transparent washes, soft pencil contours, a limited palette and generous open space.';
 export const cardSchema = z.object({
-  id: z.string().uuid(), kind: z.enum(['character', 'scene']), name: z.string().trim().min(1),
-  notes: z.string(), visual: z.string(), imageId: z.string().optional(),
+  id: z.string().uuid(), kind: z.enum(['character', 'scene', 'prop']), name: z.string().trim().min(1),
+  notes: z.string(), visual: z.string(), imageId: z.string().optional(), sceneId: z.string().uuid().optional(),
 });
 export type StoryCard = z.infer<typeof cardSchema>;
+
+export function groupCards(cards: StoryCard[]) {
+  const characters = cards.filter(card => card.kind === 'character');
+  const scenes = cards.filter(card => card.kind === 'scene').map(scene => ({ scene, props: [] as StoryCard[] }));
+  const propsByScene = new Map(scenes.map(({ scene, props }) => [scene.id, props]));
+  const unassignedProps: StoryCard[] = [];
+  for (const card of cards) {
+    if (card.kind !== 'prop') continue;
+    const props = propsByScene.get(card.sceneId ?? '') ?? unassignedProps;
+    props.push(card);
+  }
+  return { characters, scenes, unassignedProps };
+}
+
+// Keep props available if their scene is removed or converted into a prop.
+export function replaceCard(cards: StoryCard[], id: string, replacement?: StoryCard): StoryCard[] {
+  return cards.flatMap(card => {
+    if (card.id === id) return replacement ? [replacement] : [];
+    if (card.sceneId === id && replacement?.kind !== 'scene') return [{ ...card, sceneId: undefined }];
+    return [card];
+  });
+}
 export const artPlanSchema = z.object({
   pages: z.array(z.object({ page: z.number().int().positive(), prompt: z.string().trim().min(1), cardIds: z.array(z.string().uuid()) })),
 });
@@ -66,7 +88,8 @@ export function illustrationRequest(prompt: string, cardIds: string[], settings:
     const card = settings.cards?.find(c => c.id === id);
     if (!card) throw new Error('A selected card was removed. Update the page’s card selection.');
     parts.push(`${card.name}: ${(card.visual || card.notes).trim()}`);
-    if (card.imageId) reference(card.imageId, `preserve the ${card.kind === 'character' ? 'appearance' : 'setting'} of ${card.name}`);
+    const feature = { character: 'appearance', scene: 'setting', prop: 'design' }[card.kind];
+    if (card.imageId) reference(card.imageId, `preserve the ${feature} of ${card.name}`);
   }
   parts.push('Paint a single illustration without lettering, captions or page numbers.');
   return { prompt: parts.filter(Boolean).join('\n'), referenceIds };

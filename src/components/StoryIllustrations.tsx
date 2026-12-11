@@ -2,10 +2,52 @@
 
 import { useState } from 'react';
 import Image from 'next/image';
-import { illustrationRequest, visualPages, type Illustration } from '@/lib/story-art';
+import { groupCards, illustrationRequest, visualPages, type Illustration, type StoryCard } from '@/lib/story-art';
 import type { Story, StoryReferences } from '@/lib/stories';
 import { button, input, panel } from './story-controls';
 import { ImagePicker, imageView, type RunArt, type StoryImages } from './StoryImages';
+
+function PageCardSelector({ groups, selected, change }: {
+  groups: ReturnType<typeof groupCards>; selected: string[]; change: (ids: string[]) => void;
+}) {
+  const selectedIds = new Set(selected);
+  const { characters, scenes, unassignedProps } = groups;
+  function checkbox(card: StoryCard) {
+    return <input type="checkbox" className="accent-teal-700" aria-label={card.name || 'Untitled ' + card.kind}
+      checked={selectedIds.has(card.id)} onChange={e => change(e.target.checked ? [...selected, card.id] : selected.filter(id => id !== card.id))} />;
+  }
+  function option(card: StoryCard) {
+    return <label key={card.id} className="flex items-baseline gap-2 py-1">{checkbox(card)} {card.name || 'Untitled ' + card.kind}</label>;
+  }
+  function summary(label: string, cards: StoryCard[], noun = '') {
+    const count = cards.filter(card => selectedIds.has(card.id)).length;
+    return <summary className="cursor-pointer py-1 font-medium">{label}
+      <span className="ml-2 text-xs font-normal text-gray-600 dark:text-gray-300">{count} of {cards.length}{noun} selected</span>
+    </summary>;
+  }
+  return <fieldset className="space-y-1 text-sm">
+    <legend className="font-medium">Cards on this page</legend>
+    {characters.length > 0 && <details>
+      {summary('Characters', characters)}
+      <div className="ml-5">{characters.map(option)}</div>
+    </details>}
+    {scenes.length > 0 && <details open>
+      {summary('Scenes and props', scenes.flatMap(({ scene, props }) => [scene, ...props]))}
+      <div className="ml-5">{scenes.map(({ scene, props }) => props.length === 0 ? option(scene) :
+        <div key={scene.id} className="flex items-baseline gap-2">
+          <label className="cursor-pointer py-1 pr-1">{checkbox(scene)}</label>
+          <details className="min-w-0 flex-1">
+            {summary(scene.name || 'Untitled scene', props, props.length === 1 ? ' prop' : ' props')}
+            <div className="ml-1 border-l-2 border-gray-200 pl-3 dark:border-gray-600">{props.map(option)}</div>
+          </details>
+        </div>)}</div>
+    </details>}
+    {unassignedProps.length > 0 && <details>
+      {summary('Unassigned props', unassignedProps)}
+      <div className="ml-5">{unassignedProps.map(option)}</div>
+    </details>}
+  </fieldset>;
+}
 
 export function StoryIllustrations({ story, references, images, busy, planning, model, run, update, plan, stop }: {
   story: Story; references: StoryReferences; images: StoryImages; busy: boolean; planning: boolean; model: string; run: RunArt;
@@ -15,6 +57,7 @@ export function StoryIllustrations({ story, references, images, busy, planning, 
   const [progress, setProgress] = useState('');
   if (!sources.length) return null;
   const cards = references.cards || [];
+  const groups = groupCards(cards);
   const pages = sources.map((source, i) => story.illustrations?.find(p => p.page === i + 1) ||
     { source, page: i + 1, prompt: '', cardIds: [] } as Illustration);
   const current = pages.filter(p => p.source === sources[p.page - 1]);
@@ -65,10 +108,7 @@ export function StoryIllustrations({ story, references, images, busy, planning, 
               {page.imageId ? 'Keep this artwork with the revised text' : 'Use revised page text'}</button></p>}
             {changed && <p className="text-sm text-amber-700 dark:text-amber-300">The prompt or references have changed since this image was made.</p>}
             <label className="block text-sm font-medium">Page {page.page} image prompt<textarea className={input} rows={3} value={page.prompt} onChange={e => update({ ...page, prompt: e.target.value })} /></label>
-            {cards.length > 0 && <fieldset><legend className="text-sm font-medium">Cards on this page</legend>
-              <div className="mt-1 flex flex-wrap gap-3">{cards.map(c => <label className="text-sm" key={c.id}><input type="checkbox" checked={page.cardIds.includes(c.id)}
-                onChange={e => update({ ...page, cardIds: e.target.checked ? [...page.cardIds, c.id] : page.cardIds.filter(id => id !== c.id) })} /> {c.name}</label>)}</div>
-            </fieldset>}
+            {cards.length > 0 && <PageCardSelector groups={groups} selected={page.cardIds} change={cardIds => update({ ...page, cardIds })} />}
             {invalidCards.length > 0 && <button type="button" className={button} onClick={() => update({ ...page, cardIds: page.cardIds.filter(id => !invalidCards.includes(id)) })}>Remove missing cards</button>}
             {request && page.prompt && <details><summary className="cursor-pointer text-xs">Full request · {request.referenceIds.length} reference images</summary><p className="mt-1 whitespace-pre-line text-xs">{request.prompt}</p></details>}
             <button type="button" className={button} disabled={!images.model || !request || stale || !page.prompt.trim()} onClick={() => renderPages([page])}>{page.imageId ? 'Regenerate' : 'Illustrate'} page {page.page}</button>

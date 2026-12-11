@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { illustrationRequest, importCards, visualPages } from '../src/lib/story-art';
+import { groupCards, illustrationRequest, importCards, replaceCard, visualPages, type StoryCard } from '../src/lib/story-art';
 import { defaultReferences, readStoryOutput, storyMessages, storyRequest, workspaceSchema } from '../src/lib/stories';
 import { generateWithReferences } from '../src/lib/reference-images';
 
@@ -31,6 +31,45 @@ test('bulk import separates writing notes from visual details and lets the edito
   assert.equal(imported[1].visual, '');
   const updated = importCards('# Tamar\nWaits.\nvisual: Red hat.', 'character', imported);
   assert.deepEqual(updated[0], { ...imported[0], notes: 'Waits.', visual: 'Red hat.' });
+});
+
+test('existing scene cards become linked props without replacing their images or page selections', () => {
+  const [garage, bike] = importCards('# Garage\nAt home.\n# Bicycle 1\nFor Tamar.\nVisual: A red bell.', 'scene', []);
+  bike.imageId = prefix + 'bike.png';
+  const converted = replaceCard([bike, ...cards, garage], bike.id, { ...bike, kind: 'prop', sceneId: garage.id });
+  const page = { page: 1, source: story.title, prompt: 'Tamar rides to school.', cardIds: [bike.id] };
+  const workspace = workspaceSchema.parse({ references: { ...references, cards: converted }, stories: [{ ...story, illustrations: [page] }] });
+  const saved = workspace.references.cards!;
+  const prop = saved[0];
+  assert.deepEqual(prop, { ...bike, kind: 'prop', sceneId: garage.id });
+  assert.deepEqual(groupCards(saved), { characters: cards, scenes: [{ scene: garage, props: [prop] }], unassignedProps: [] });
+  const selection = workspace.stories[0].illustrations![0].cardIds;
+  assert.deepEqual(selection, [bike.id]);
+  const { prompt, referenceIds } = illustrationRequest(page.prompt, selection, workspace.references);
+  assert.deepEqual(referenceIds, [references.styleImageId, bike.imageId]);
+  assert.match(prompt, /red bell/); assert.match(prompt, /preserve the design of Bicycle 1/);
+  assert.doesNotMatch(prompt, /Garage/);
+  const request = storyRequest.parse({ stage: 'art', model: 'writer', references: workspace.references, ...story });
+  const artCards = JSON.parse(storyMessages(request, [])[1].content).cards;
+  assert.equal(artCards[0].sceneId, garage.id); assert.equal(artCards[0].imageId, undefined);
+  const english = storyRequest.parse({ stage: 'english', model: 'writer', references: workspace.references, brief: 'A bike ride.' });
+  assert.deepEqual(JSON.parse(storyMessages(english, [])[1].content).props, [{ name: bike.name, notes: bike.notes, visual: bike.visual, scene: garage.name }]);
+});
+
+test('moving a prop or removing its scene keeps it available under exactly one group', () => {
+  const [garage, school] = importCards('# Garage\nAt home.\n# School\nAt school.', 'scene', []);
+  const bike: StoryCard = { id: crypto.randomUUID(), kind: 'prop', name: 'Bicycle 2', sceneId: garage.id, notes: '', visual: '', imageId: prefix + 'bike2.png' };
+  const moved = replaceCard([garage, bike, school], bike.id, { ...bike, sceneId: school.id });
+  assert.deepEqual(groupCards(moved).scenes.map(group => group.props.map(p => p.id)), [[], [bike.id]]);
+  for (const replacement of [undefined, { ...school, kind: 'prop' as const }]) {
+    const updated = replaceCard(moved, school.id, replacement);
+    const { unassignedProps, scenes } = groupCards(updated);
+    assert.equal(unassignedProps[0].id, bike.id); assert.equal(unassignedProps[0].imageId, bike.imageId);
+    assert.equal(unassignedProps[0].sceneId, undefined);
+    assert.deepEqual(scenes, [{ scene: garage, props: [] }]);
+    assert.ok(workspaceSchema.safeParse({ references: { ...references, cards: updated }, stories: [] }).success);
+  }
+  assert.equal(workspaceSchema.safeParse({ references: { ...references, cards: [bike] }, stories: [] }).success, false);
 });
 
 test('the art plan covers the actual reader pages and accepts only known card IDs', () => {
