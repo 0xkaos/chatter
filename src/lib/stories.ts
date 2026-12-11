@@ -30,6 +30,17 @@ export function storyWorkspaceKey(user: string) {
   return `users/${user}/stories/workspace.json`;
 }
 
+// The CDN can change the HTTP ETag when it compresses a response. Carry the R2
+// version separately so that conditional writes always use the original tag.
+export const storyVersionHeader = 'X-Story-Workspace-Version';
+export const newWorkspaceVersion = 'new';
+
+export function storyWriteCondition(headers: Headers): Record<string, string> | null {
+  const version = headers.get(storyVersionHeader);
+  if (version === newWorkspaceVersion) return { 'If-None-Match': '*' };
+  return version ? { 'If-Match': version } : null;
+}
+
 const generation = z.object({ model: requiredText, references: referencesSchema });
 export const storyRequest = z.discriminatedUnion('stage', [
   generation.extend({ stage: z.literal('english'), brief: z.string() }),

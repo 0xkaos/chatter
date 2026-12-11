@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BookOpen, Copy, Download, Plus } from 'lucide-react';
-import { bilingualText, defaultReferences, readerExport, type Story, type StoryReferences, type StoryWorkspace } from '@/lib/stories';
+import { bilingualText, defaultReferences, readerExport, storyWriteCondition, type Story, type StoryReferences, type StoryWorkspace } from '@/lib/stories';
 
 type Draft = Story & { brief: string; translatedFrom: string };
-type Operation = 'english' | 'hebrew' | 'saving';
+type Operation = 'english' | 'hebrew' | 'saving' | 'savingReferences';
+type Feedback = { text: string; error?: boolean; references?: boolean };
 type Model = { id: string; label?: string; provider: string };
 
 const input = 'mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-base font-normal text-gray-900 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100';
@@ -43,10 +44,9 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   const model = models.some(item => item.id === writingModel) ? writingModel : defaultModel;
   const [workspace, setWorkspace] = useState<StoryWorkspace | null>(null);
   const [references, setReferences] = useState<StoryReferences>(defaultReferences);
-  const [version, setVersion] = useState<string | null>(null);
+  const [writeCondition, setWriteCondition] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
   const active = useRef<AbortController | null>(null);
   const editor = useRef<HTMLElement | null>(null);
@@ -55,14 +55,16 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     try {
       const response = await fetch('/api/stories', { signal, cache: 'no-store' });
       if (!response.ok) throw new Error('Could not load the saved story workspace.');
+      const condition = storyWriteCondition(response.headers);
+      if (!condition) throw new Error('Could not read the saved workspace version. Reload the workspace to try again.');
       const data: StoryWorkspace = await response.json();
       setWorkspace(data);
       setReferences(data.references);
-      setVersion(response.headers.get('ETag'));
+      setWriteCondition(condition);
       setNeedsReload(false);
-      setError('');
+      setFeedback(null);
     } catch (e) {
-      if (!signal?.aborted) { setError((e as Error).message); setNeedsReload(true); }
+      if (!signal?.aborted) { setFeedback({ text: (e as Error).message, error: true }); setNeedsReload(true); }
     }
   }, []);
 
@@ -82,7 +84,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   const canSave = draft.title.trim() && draft.english.trim() && draft.hebrew.trim() && draft.events.trim();
   function edit(field: keyof Draft, value: string) {
     setDraft(current => ({ ...current, [field]: value }));
-    setNotice('');
+    if (!feedback?.error) setFeedback(null);
   }
 
   function openDraft(next: Draft) {
@@ -90,23 +92,26 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     const changed = fields.some(key => draft[key] !== (archived?.[key] || '')) || Boolean(draft.brief && !archived);
     if (changed && !window.confirm('Replace the unsaved draft in this tab?')) return;
     setDraft(next);
-    setNotice('');
+    if (!feedback?.error) setFeedback(null);
     editor.current?.scrollIntoView({ block: 'start' });
   }
 
-  async function persist(next: StoryWorkspace, message: string) {
-    if (!workspace || busy || needsReload) return;
-    setBusy('saving'); setError(''); setNotice('');
+  async function persist(next: StoryWorkspace, message: string, operation: 'saving' | 'savingReferences' = 'saving') {
+    if (!workspace || !writeCondition || busy || needsReload) return;
+    const forReferences = operation === 'savingReferences';
+    setBusy(operation); setFeedback(null);
     try {
-      const headers = new Headers({ 'Content-Type': 'application/json' });
-      if (version) headers.set('If-Match', version);
-      else headers.set('If-None-Match', '*');
+      const headers = { 'Content-Type': 'application/json', ...writeCondition };
       const response = await fetch('/api/stories', { method: 'PUT', headers, body: JSON.stringify(next) });
       if (response.status === 412) setNeedsReload(true);
       if (!response.ok) throw new Error(await response.text() || 'Could not save this workspace.');
-      setVersion(response.headers.get('ETag')); setWorkspace(next); setNotice(message);
+      const condition = storyWriteCondition(response.headers);
+      setWriteCondition(condition);
+      setWorkspace(next);
+      setNeedsReload(!condition);
+      setFeedback({ text: condition ? message : message + ' Reload the workspace before making further changes.', references: forReferences });
       return true;
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setFeedback({ text: (e as Error).message, error: true, references: forReferences }); }
     finally { setBusy(null); }
   }
 
@@ -118,7 +123,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       && !window.confirm('Replace the Hebrew translation and event note using the current English?')) return;
     const controller = new AbortController();
     active.current = controller;
-    setBusy(stage); setError(''); setNotice('');
+    setBusy(stage); setFeedback(null);
     try {
       const payload = stage === 'english'
         ? { brief: draft.brief }
@@ -135,7 +140,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
         const { hebrewTitle, hebrew, events } = await response.json() as Pick<Story, 'hebrewTitle' | 'hebrew' | 'events'>;
         setDraft(current => ({ ...current, hebrewTitle, hebrew, events, translatedFrom: englishSource(current) }));
       }
-    } catch (e) { if (!controller.signal.aborted) setError((e as Error).message); }
+    } catch (e) { if (!controller.signal.aborted) setFeedback({ text: (e as Error).message, error: true }); }
     finally { active.current = null; setBusy(null); }
   }
 
@@ -162,9 +167,16 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   }
 
   async function copy() {
-    try { await navigator.clipboard.writeText(bilingualText(draft)); setNotice('Copied English and Hebrew.'); }
-    catch { setError('Clipboard is unavailable. Select and copy the text in the editor.'); }
+    try { await navigator.clipboard.writeText(bilingualText(draft)); setFeedback({ text: 'Copied English and Hebrew.' }); }
+    catch { setFeedback({ text: 'Clipboard is unavailable. Select and copy the text in the editor.', error: true }); }
   }
+
+  const saveFeedback = <>
+    {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-sm text-red-700 dark:text-red-300' : 'text-sm text-teal-800 dark:text-teal-300'}>{feedback.text}</p>}
+    {needsReload && <button type="button" className={button} onClick={() => {
+      if (!changedReferences || window.confirm('Reload saved references and library? This replaces your unsaved reference edits.')) void load();
+    }}>Reload saved workspace</button>}
+  </>;
 
   return <div className="min-h-0 flex-1 overflow-y-auto bg-gray-50 px-3 py-4 text-gray-900 dark:bg-gray-950 dark:text-gray-100 sm:px-6">
     <div className="mx-auto max-w-5xl space-y-4">
@@ -181,14 +193,23 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
 
       <details className={panel}>
         <summary className="cursor-pointer font-semibold">Writing references</summary>
-        <fieldset disabled={Boolean(busy) || !workspace} className="mt-4 grid gap-4 sm:grid-cols-2">
+        {workspace ? <fieldset disabled={Boolean(busy)} className="mt-4 grid gap-4 sm:grid-cols-2">
           {referenceFields.map(([key, label]) => <label key={key} className="text-sm font-medium">{label}
             <textarea className={input} rows={4} dir="auto" value={references[key]}
-              onChange={e => { setReferences(current => ({ ...current, [key]: e.target.value })); setNotice(''); }} />
+              onChange={e => {
+                const value = e.currentTarget.value;
+                setReferences(current => ({ ...current, [key]: value }));
+                if (!feedback?.error) setFeedback(null);
+              }} />
           </label>)}
-          <div><button type="button" className={button} disabled={!changedReferences || needsReload}
-            onClick={() => workspace && persist({ ...workspace, references }, 'Writing references saved.')}>Save references</button></div>
-        </fieldset>
+          <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+            <button type="button" className={button} disabled={!changedReferences || needsReload}
+              onClick={() => persist({ ...workspace, references }, 'Writing references saved.', 'savingReferences')}>
+              {busy === 'savingReferences' ? 'Saving references…' : 'Save references'}
+            </button>
+            {feedback?.references && saveFeedback}
+          </div>
+        </fieldset> : <p className="mt-3 text-sm text-gray-600 dark:text-gray-300">{needsReload ? 'Writing references unavailable.' : 'Loading writing references…'}</p>}
       </details>
 
       <section ref={editor} className={panel}>
@@ -235,11 +256,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
         {(busy === 'english' || busy === 'hebrew') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
       </section>
 
-      {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
-      {needsReload && <button type="button" className={button} onClick={() => {
-        if (!changedReferences || window.confirm('Reload saved references and library? This replaces your unsaved reference edits.')) void load();
-      }}>Reload saved workspace</button>}
-      {notice && <p role="status" className="text-sm text-teal-800 dark:text-teal-300">{notice}</p>}
+      {!feedback?.references && saveFeedback}
 
       <section className={panel}>
         <h2 className="flex items-center gap-2 font-semibold"><BookOpen size={18} />Story library and event log</h2>

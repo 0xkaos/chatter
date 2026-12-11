@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bilingualText, defaultReferences, readerExport, readStoryOutput, storyMessages, storyRequest, type Story } from '../src/lib/stories';
+import { bilingualText, defaultReferences, newWorkspaceVersion, readerExport, readStoryOutput, storyMessages, storyRequest, storyVersionHeader, storyWriteCondition, type Story } from '../src/lib/stories';
 
 const references = { ...defaultReferences, characters: 'Tamar fixes things.', scenes: 'A courtyard.', priorStories: 'They already fixed the gate.' };
 const story: Story = {
@@ -9,6 +9,20 @@ const story: Story = {
   hebrew: 'תָּמָר מַקְשִׁיבָה.\nהִיא שׁוֹמַעַת פַּעֲמוֹן.\n\nהַדֶּלֶת נִפְתַּחַת.',
   events: 'A bell leads Tamar to the courtyard door.',
 };
+
+test('reference saves use the R2 version even if the HTTP ETag changes or disappears', () => {
+  const headers = new Headers({ [storyVersionHeader]: '"saved-revision"', ETag: 'W/"compressed"' });
+  assert.deepEqual(storyWriteCondition(headers), { 'If-Match': '"saved-revision"' });
+  headers.delete('ETag');
+  assert.deepEqual(storyWriteCondition(headers), { 'If-Match': '"saved-revision"' });
+});
+
+test('only an explicitly empty workspace uses a create-only write', () => {
+  const headers = new Headers({ ETag: '"response-body"' });
+  assert.equal(storyWriteCondition(headers), null);
+  headers.set(storyVersionHeader, newWorkspaceVersion);
+  assert.deepEqual(storyWriteCondition(headers), { 'If-None-Match': '*' });
+});
 
 test('English drafting includes editorial references and only the approved title and event note from the archive', () => {
   const input = storyRequest.parse({ stage: 'english', model: 'writing', references, brief: 'A new visitor' });
