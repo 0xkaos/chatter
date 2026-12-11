@@ -50,11 +50,11 @@ export function StoryIllustrations({ story, references, images, busy, planning, 
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button} disabled={!model} onClick={plan}>{planning ? 'Planning page prompts…' : 'Plan page prompts'}</button>
         <button type="button" className={button} disabled={!images.model || !missing.length} onClick={() => renderPages(missing)}>Illustrate missing pages ({missing.length})</button>
-        <button type="button" className={button} disabled={!finished || !readerExport(story).text} onClick={() => run(async signal => {
+        <button type="button" className={button} disabled={!readerExport(story).text} onClick={() => run(async signal => {
           const file = await exportIllustratedReader(story, signal);
           const url = URL.createObjectURL(file.blob), a = document.createElement('a');
           a.href = url; a.download = file.filename; a.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        })}>Download illustrated reader</button>
+        })}>{finished ? 'Download illustrated reader' : 'Download reader HTML'}</button>
       </div>
       {pages.map((page, i) => {
         const stale = page.source !== sources[i];

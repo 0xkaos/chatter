@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { glossarySchema, wordSchema } from './story-glossary';
 import { acceptsPlan, artPlanSchema, cardSchema, illustrationSchema, visualPages, watercolorStyle } from './story-art';
 
 export const defaultReferences = {
@@ -22,10 +23,10 @@ const hebrewOutput = z.object({
 export const storySchema = z.object({
   id: z.string().uuid(), title: requiredText, english: requiredText, hebrewTitle: z.string(),
   hebrew: requiredText, events: requiredText,
-  illustrations: z.array(illustrationSchema).optional(), illustrationModel: z.string().optional(),
+  illustrations: z.array(illustrationSchema).optional(), illustrationModel: z.string().optional(), glossary: glossarySchema.optional(),
 });
 export type Story = z.infer<typeof storySchema>;
-export const workspaceSchema = z.object({ references: referencesSchema, stories: z.array(storySchema) });
+export const workspaceSchema = z.object({ references: referencesSchema, stories: z.array(storySchema), vocabulary: z.array(wordSchema).optional() });
 export type StoryWorkspace = z.infer<typeof workspaceSchema>;
 export const emptyWorkspace: StoryWorkspace = { references: defaultReferences, stories: [] };
 

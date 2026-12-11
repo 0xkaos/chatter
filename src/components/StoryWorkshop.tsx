@@ -1,17 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Copy, Download, Plus } from 'lucide-react';
 import { bilingualText, defaultReferences, readerExport, storyWriteCondition, type Story, type StoryReferences, type StoryWorkspace } from '@/lib/stories';
 
 import { visualPages, type Illustration } from '@/lib/story-art';
 import { StoryCards } from './StoryCards';
 import { StoryIllustrations } from './StoryIllustrations';
+import { StoryVocabulary } from './StoryVocabulary';
+import { applyGlossAnswer, finalGlossBatch, importReaderWords, nextGlossBatch, readGlossAnswer, rememberVocabulary, storyGlossary, type Glossary, type GlossMode } from '@/lib/story-glossary';
 import { useStoryImages, type RunArt } from './StoryImages';
 import { input, button, primary, panel } from './story-controls';
 
 type Draft = Story & { brief: string; translatedFrom: string };
-type Operation = 'english' | 'hebrew' | 'art' | 'review' | 'images' | 'saving' | 'savingReferences';
+type Operation = 'english' | 'hebrew' | 'art' | 'review' | 'images' | 'glossary' | 'saving' | 'savingReferences';
 type Feedback = { text: string; error?: boolean; references?: boolean };
 type Model = { id: string; label?: string; provider: string };
 
@@ -47,6 +49,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   const [references, setReferences] = useState<StoryReferences>(defaultReferences);
   const [writeCondition, setWriteCondition] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState<Operation | null>(null);
+  const [glossStatus, setGlossStatus] = useState('');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [needsReload, setNeedsReload] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -80,6 +83,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   }, [draft, draftKey]);
 
   const archived = workspace?.stories.find(s => s.id === draft.id);
+  const glossary = useMemo(() => storyGlossary(draft, workspace?.vocabulary), [draft, workspace?.vocabulary]);
   const changedReferences = workspace && JSON.stringify(workspace.references) !== JSON.stringify(references);
   const unnamedCard = references.cards?.some(c => !c.name.trim());
   function changeReferences(patch: Partial<StoryReferences>) {
@@ -105,8 +109,9 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   };
   const exportFile = readerExport(draft);
   const canSave = draft.title.trim() && draft.english.trim() && draft.hebrew.trim() && draft.events.trim();
-  function edit(field: Exclude<keyof Draft, 'illustrations'>, value: string) {
+  function edit(field: Exclude<keyof Draft, 'illustrations' | 'glossary'>, value: string) {
     setReview(null);
+    setGlossStatus('');
     setDraft(current => ({ ...current, [field]: value }));
     if (!feedback?.error) setFeedback(null);
   }
@@ -115,9 +120,11 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     const fields = ['title', 'english', 'hebrewTitle', 'hebrew', 'events'] as const;
     const changed = fields.some(key => draft[key] !== (archived?.[key] || '')) || Boolean(draft.brief && !archived)
       || JSON.stringify(draft.illustrations || []) !== JSON.stringify(archived?.illustrations || [])
+      || JSON.stringify(draft.glossary) !== JSON.stringify(archived?.glossary)
       || Boolean(archived && draft.illustrationModel !== archived.illustrationModel);
     if (changed && !window.confirm('Replace the unsaved draft in this tab?')) return;
     setReview(null);
+    setGlossStatus('');
     setDraft(next);
     if (!feedback?.error) setFeedback(null);
     editor.current?.scrollIntoView({ block: 'start' });
@@ -152,7 +159,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       && !window.confirm('Replace the Hebrew translation and event note using the current English?')) return;
     if (stage === 'art' && draft.illustrations?.some(p => p.prompt) && !window.confirm('Replace the page prompts and card selections? Images for matching pages will be kept.')) return;
     const controller = new AbortController();
-    active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReview(null);
+    active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReview(null); setGlossStatus('');
     async function ask<T>(step: string, payload: Record<string, unknown>): Promise<T> {
       const response = await fetch('/api/stories/generate', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
@@ -165,7 +172,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       let title = draft.title, english = draft.english;
       if (newEnglish) {
         ({ title, english } = await ask<Pick<Story, 'title' | 'english'>>('english', { brief: draft.brief }));
-        setDraft(current => ({ ...current, title, english, translatedFrom: '', hebrewTitle: '', hebrew: '', events: '', illustrations: [] }));
+        setDraft(current => ({ ...current, title, english, translatedFrom: '', hebrewTitle: '', hebrew: '', events: '', illustrations: [], glossary: undefined }));
       }
       if (stage === 'bilingual' || stage === 'hebrew') {
         setBusy('hebrew');
@@ -186,12 +193,60 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     finally { active.current = null; setBusy(null); }
   }
 
+  function updateGlossary(value: Glossary) {
+    setDraft(current => ({ ...current, glossary: value }));
+  }
+
+  async function fillGlossary(mode: GlossMode) {
+    if (busy || !model || !exportFile.text || !workspace) return;
+    const controller = new AbortController();
+    active.current = controller; setBusy('glossary'); setFeedback(null);
+    let current = glossary;
+    try {
+      for (;;) {
+        const next = mode === 'final' ? finalGlossBatch(current) : nextGlossBatch(current);
+        if (!next.positions.length) break;
+        const count = next.batch.lines.length;
+        setGlossStatus(mode === 'final' ? 'Reading the whole story and checking its vocabulary…' : `Checking word lookups in ${count} ${count === 1 ? 'sentence' : 'distinct sentences'}…`);
+        const response = await fetch('/api/stories/glossary', {
+          method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model, mode, batch: next.batch }),
+        });
+        if (!response.ok) throw new Error(await response.text() || 'Word lookups failed.');
+        const answer = readGlossAnswer(next.batch, await response.json());
+        if (!answer) throw new Error('The returned lookups did not match the requested words.');
+        controller.signal.throwIfAborted();
+        current = applyGlossAnswer(current, next, answer, mode);
+        updateGlossary(current);
+        if (mode === 'final') break;
+      }
+      setGlossStatus('Word lookups are ready to review.');
+    } catch (error) {
+      setGlossStatus(controller.signal.aborted ? 'Stopped. Completed lookups are in the draft.' : (error as Error).message);
+    } finally { active.current = null; setBusy(null); }
+  }
+
   async function saveStory() {
     if (!workspace || !canSave) return;
-    const { brief, translatedFrom, ...story } = draft;
+    const { brief, translatedFrom, ...fields } = draft;
+    const story = { ...fields, glossary };
     const stories = archived ? workspace.stories.map(s => s.id === story.id ? story : s) : [story, ...workspace.stories];
-    if (await persist({ ...workspace, stories }, 'Saved to the library and event log.')) {
-      setDraft(current => ({ ...current, translatedFrom: englishSource(current) }));
+    const vocabulary = rememberVocabulary(workspace.vocabulary || [], glossary, archived?.glossary);
+    if (await persist({ ...workspace, stories, vocabulary }, 'Saved to the library and event log.')) {
+      setDraft(current => ({ ...current, glossary, translatedFrom: englishSource(current) }));
+    }
+  }
+
+  async function importVocabulary(file: File) {
+    if (!workspace || busy || needsReload) return;
+    try {
+      const saved = workspace.vocabulary || [];
+      const vocabulary = importReaderWords(JSON.parse(await file.text()), saved);
+      const added = vocabulary.length - saved.length;
+      if (added) await persist({ ...workspace, vocabulary }, `Added ${added} ${added === 1 ? 'word' : 'words'} to your workshop vocabulary.`);
+      else setFeedback({ text: 'These words are already in your workshop vocabulary.' });
+    } catch (error) {
+      setFeedback({ text: error instanceof SyntaxError ? 'Choose a vocabulary JSON file from the reader.' : (error as Error).message, error: true });
     }
   }
 
@@ -311,12 +366,20 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
         {(busy && busy !== 'saving' && busy !== 'savingReferences') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
       </section>
 
-      <StoryIllustrations story={draft} references={references} images={images} busy={Boolean(busy)} planning={busy === 'art'} model={model} run={runArt}
+      <StoryVocabulary key={draft.id} glossary={glossary} update={value => { updateGlossary(value); setGlossStatus(''); }}
+        fill={fillGlossary} disabled={Boolean(busy) || !workspace} canGenerate={Boolean(workspace && model && exportFile.text)} running={busy === 'glossary'} status={glossStatus}
+        stop={() => active.current?.abort()} />
+      <StoryIllustrations story={{ ...draft, glossary }} references={references} images={images} busy={Boolean(busy)} planning={busy === 'art'} model={model} run={runArt}
         update={updatePage} plan={() => generate('art')} stop={() => active.current?.abort()} />
       {!feedback?.references && saveFeedback}
 
       <section className={panel}>
         <h2 className="flex items-center gap-2 font-semibold"><BookOpen size={18} />Story library and event log</h2>
+        <label className="mt-3 block text-sm font-medium">Import reader vocabulary
+          <input type="file" accept=".json,application/json" className="mt-1 block max-w-full text-sm" disabled={!workspace || Boolean(busy) || needsReload}
+            onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void importVocabulary(file); }} />
+        </label>
+        <p className="mt-1 text-xs">Use the vocabulary download from the reader’s Add a story page to bring in previously published words. Existing workshop entries keep their meanings.</p>
         {workspace?.stories.length ? <ul className="mt-3 divide-y divide-gray-200 dark:divide-gray-700">
           {workspace.stories.map(story => <li key={story.id} className="flex items-start justify-between gap-4 py-3">
             <div><h3 className="font-medium">{story.title}</h3><p className="mt-1 whitespace-pre-line text-sm text-gray-600 dark:text-gray-300">{story.events}</p></div>
