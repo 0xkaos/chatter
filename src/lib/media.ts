@@ -10,6 +10,7 @@ export interface MediaModelInfo {
   resolutions?: string[];
   qualities?: string[];
   pricePerSecondFrom?: number;
+  referenceLimit?: number;
 }
 
 export const FLUX_MODEL = 'flux-schnell';
@@ -23,7 +24,7 @@ export function getMediaModelInfo(model: string): MediaModelInfo | null {
     return { id: model, label: model === FLUX_MODEL ? 'FLUX.1 Schnell' : undefined, kind: 'image', provider: 'getimg.ai' };
   }
   if (/^grok-imagine-image(?:-|$)/.test(model)) {
-    return { id: model, kind: 'image', provider: 'xAI' };
+    return { id: model, kind: 'image', provider: 'xAI', referenceLimit: 5 };
   }
 
   const videoRates: Record<string, number> = {
@@ -43,7 +44,7 @@ export function getMediaModelInfo(model: string): MediaModelInfo | null {
       const third = model === 'dall-e-3';
       return { id: model, kind: 'image', provider: 'OpenAI', aspectRatios: third ? ['1:1', '7:4', '4:7'] : ['1:1'], qualities: third ? ['standard', 'hd'] : [] };
     }
-    return { id: model, kind: 'image', provider: 'OpenAI', aspectRatios: ['1:1', '3:2', '2:3'], qualities: ['low', 'medium', 'high'] };
+    return { id: model, kind: 'image', provider: 'OpenAI', referenceLimit: 16, aspectRatios: ['1:1', '3:2', '2:3'], qualities: ['low', 'medium', 'high'] };
   }
 
   if (/^sora-2(?:-pro)?$/.test(model)) {

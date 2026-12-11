@@ -10,10 +10,12 @@ export async function listSeedreamModels(key: string): Promise<MediaModelInfo[]>
   const models: {
     id: string; name: string; type: string; status: string;
     supported_aspect_ratios: string[]; supported_resolutions: string[];
+    supported_references?: { reference_image?: number };
   }[] = await response.json();
   return models.filter(m => m.type === 'image' && isSeedream(m.id) && m.status !== 'retired').map(m => ({
     id: m.id, label: m.name, provider: 'getimg.ai', kind: 'image',
     aspectRatios: m.supported_aspect_ratios, resolutions: m.supported_resolutions,
+    referenceLimit: m.supported_references?.reference_image ?? 0,
   }));
 }
 

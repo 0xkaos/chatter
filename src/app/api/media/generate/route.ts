@@ -2,6 +2,7 @@ import { withSession } from '@/lib/with-session';
 import { generateGetimg } from '@/lib/getimg';
 import { saveGeneratedImage, type ProviderImage } from '@/lib/image-storage';
 import { FLUX_MODEL, getMediaModelInfo } from '@/lib/media';
+import { generateWithReferences } from '@/lib/reference-images';
 
 export const runtime = 'edge';
 
@@ -12,6 +13,7 @@ interface GenerateRequest {
   resolution?: string;
   quality?: string;
   duration?: number;
+  referenceIds?: string[];
 }
 
 async function getUpstreamError(response: Response) {
@@ -52,6 +54,8 @@ export const POST = withSession(async (request, userId, env) => {
   if (modelInfo.provider === 'xAI' && modelInfo.kind === 'image' && prompt.length > 1024) {
     return new Response('xAI image prompts are limited to 1024 characters', { status: 400 });
   }
+  if (body.referenceIds !== undefined && !Array.isArray(body.referenceIds)) return new Response('Invalid reference images', { status: 400 });
+  if (body.referenceIds?.length) return generateWithReferences(model, prompt, body.referenceIds, body.aspectRatio || '1:1', env, userId, request.signal);
 
   if (modelInfo.provider === 'getimg.ai') {
     return generateGetimg({ ...body, prompt, model }, env, userId, request.signal);

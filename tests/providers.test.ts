@@ -16,12 +16,12 @@ test('Seedream generates with the v2 credential and saves the downloaded bytes t
     calls.push({ url, key: new Headers(opts.headers).get('Authorization'), payload: opts.body && JSON.parse(String(opts.body)) });
     if (url === 'https://example.org/generated') return new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } });
     return url.includes('/models') ? Response.json([
-      { id: 'seedream-4-5', type: 'image', status: 'active', name: 'Seedream 4.5', supported_aspect_ratios: ['2:3'], supported_resolutions: ['2K', '4K'] },
+      { id: 'seedream-4-5', type: 'image', status: 'active', name: 'Seedream 4.5', supported_aspect_ratios: ['2:3'], supported_resolutions: ['2K', '4K'], supported_references: { reference_image: 10 } },
       { id: 'seedream-old', type: 'image', status: 'retired' }, { id: 'other', type: 'image' },
     ]) : Response.json({ status: 'completed', data: [{ url: 'https://example.org/generated' }] });
   });
   const models = await listSeedreamModels('v2-test');
-  assert.deepEqual(models, [{ id: 'seedream-4-5', label: 'Seedream 4.5', kind: 'image', provider: 'getimg.ai', aspectRatios: ['2:3'], resolutions: ['2K', '4K'] }]);
+  assert.deepEqual(models, [{ id: 'seedream-4-5', label: 'Seedream 4.5', kind: 'image', provider: 'getimg.ai', aspectRatios: ['2:3'], resolutions: ['2K', '4K'], referenceLimit: 10 }]);
   const result = await generateGetimg({ model: models[0].id, prompt: 'landscape', resolution: '4K', aspectRatio: '2:3' },
     { GETIMG_API_KEY: 'legacy-test', GETIMG_V2_API_KEY: 'v2-test', CHATTER_DATA: { put } as unknown as CloudflareEnv['CHATTER_DATA'] },
     'alice', new AbortController().signal);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { acceptsPlan, artPlanSchema, cardSchema, illustrationSchema, visualPages, watercolorStyle } from './story-art';
 
 export const defaultReferences = {
   instructions: 'Write short stories for a beginning Modern Hebrew reader. Use a small cast, concrete actions, common words and short sentences. Let the reader infer one small surprise from the action. Recycle useful vocabulary across stories. Use natural contemporary Israeli Hebrew with niqqud for beginners. Keep names, grammatical gender and point of view consistent.',
@@ -9,6 +10,7 @@ export const defaultReferences = {
 
 const referencesSchema = z.object({
   instructions: z.string(), characters: z.string(), scenes: z.string(), priorStories: z.string(),
+  cards: z.array(cardSchema).optional(), style: z.string().optional(), styleImageId: z.string().optional(),
 });
 export type StoryReferences = z.infer<typeof referencesSchema>;
 
@@ -20,6 +22,7 @@ const hebrewOutput = z.object({
 export const storySchema = z.object({
   id: z.string().uuid(), title: requiredText, english: requiredText, hebrewTitle: z.string(),
   hebrew: requiredText, events: requiredText,
+  illustrations: z.array(illustrationSchema).optional(), illustrationModel: z.string().optional(),
 });
 export type Story = z.infer<typeof storySchema>;
 export const workspaceSchema = z.object({ references: referencesSchema, stories: z.array(storySchema) });
@@ -45,11 +48,32 @@ const generation = z.object({ model: requiredText, references: referencesSchema 
 export const storyRequest = z.discriminatedUnion('stage', [
   generation.extend({ stage: z.literal('english'), brief: z.string() }),
   generation.extend({ stage: z.literal('hebrew'), title: z.string(), english: requiredText }),
+  generation.extend({ stage: z.literal('art'), title: requiredText, english: requiredText }),
+  generation.extend({ stage: z.literal('review'), id: z.string().uuid(), title: requiredText, english: requiredText, hebrew: requiredText, hebrewTitle: z.string() }),
 ]);
 type StoryRequest = z.infer<typeof storyRequest>;
 
 export function storyMessages(request: StoryRequest, library: Story[]) {
-  const { instructions, characters, scenes, priorStories } = request.references;
+  const { instructions, priorStories, cards = [] } = request.references;
+  const cardText = (kind: 'character' | 'scene', legacy: string) => [legacy, ...cards.filter(c => c.kind === kind)
+    .map(c => [c.name, c.notes, c.visual].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+  const characters = cardText('character', request.references.characters);
+  const scenes = cardText('scene', request.references.scenes);
+  if (request.stage === 'art') {
+    const sources = visualPages(request.title, request.english);
+    return [
+      { role: 'system' as const, content: 'Art-direct a watercolor beginner reader. Plan one silent illustration per numbered page, including a cover. Ground each scene in its exact story beat. Keep recurring physical details, props and spatial relationships consistent. Vary framing and poses when the action changes. Choose only cards visibly present on that page; use their exact supplied IDs. Return JSON {"pages":[{"page":1,"prompt":"concise visible action, setting and composition","cardIds":[]}]}. Include every page once in order. Style and selected card descriptions will be attached separately.' },
+      { role: 'user' as const, content: JSON.stringify({ style: request.references.style || watercolorStyle, characters: request.references.characters, scenes: request.references.scenes,
+        cards: cards.map(({ id, kind, name, notes, visual }) => ({ id, kind, name, notes, visual })), pages: sources.map((text, i) => ({ page: i + 1, text })) }) },
+    ];
+  }
+  if (request.stage === 'review') {
+    return [
+      { role: 'system' as const, content: 'Review this beginner Modern Hebrew reader for its human editor. Compare its plot and resolution with the prior events and pasted stories. Distinguish useful repetition of vocabulary from recycled plots or filler. Check line alignment, meaning, niqqud when requested, agreement, level, and character continuity. Return JSON {"notes":["Page number or quoted phrase, specific issue, and a practical suggestion"]}. Report only material issues, at most five. Return an empty list if none. Leave the text untouched.' },
+      { role: 'user' as const, content: JSON.stringify({ instructions, characters, scenes, priorStories, title: request.title, english: request.english, hebrew: request.hebrew, hebrewTitle: request.hebrewTitle,
+        approvedEvents: library.filter(s => s.id !== request.id).map(({ title, events }) => ({ title, events })) }) },
+    ];
+  }
   const system = [instructions, request.stage === 'english'
     ? 'Draft an original beginner reader story in English first. Follow the brief and the supplied character and scene cards. Compare the premise, main action and outcome with the prior stories and approved event log. Choose different events, while allowing recurring characters, places and vocabulary. Aim for three to five short pages unless the editor specifies a length. Write one sentence per line and a blank line between pages. Omit page numbers. Return only JSON with string fields "title" and "english".'
     : 'Translate the editor’s English title and story into beginner Modern Hebrew. Preserve the events, names, meaning and order. Translate each sentence on its own matching line and preserve blank lines between pages. Also write a brief factual event note in English that identifies who did what, the turning point and the outcome for a future writer. Return only JSON with string fields "hebrewTitle", "hebrew" and "events".',
@@ -60,10 +84,15 @@ export function storyMessages(request: StoryRequest, library: Story[]) {
   return [{ role: 'system' as const, content: system }, { role: 'user' as const, content: JSON.stringify(context) }];
 }
 
-export function readStoryOutput(stage: StoryRequest['stage'], text: string) {
+export function readStoryOutput(stage: StoryRequest['stage'], text: string, input?: StoryRequest) {
   const fenced = text.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   try {
     const value: unknown = JSON.parse(fenced?.[1] ?? text);
+    if (stage === 'review') return z.object({ notes: z.array(requiredText).max(5) }).parse(value);
+    if (stage === 'art') {
+      const plan = artPlanSchema.parse(value);
+      return input?.stage === 'art' && acceptsPlan(plan.pages, visualPages(input.title, input.english), input.references.cards || []) ? plan : null;
+    }
     return (stage === 'english' ? englishOutput : hebrewOutput).parse(value);
   } catch {
     return null;

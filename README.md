@@ -35,11 +35,33 @@ getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the
 
 ## Hebrew story workshop
 
-Open **Stories** and choose a writing model. Under **Writing references**, edit the system prompt, paste character and scene cards, and add earlier stories or plot notes. **Save references** keeps them in your account’s R2 workspace. The default asks for beginner Modern Hebrew with niqqud.
+Open **Stories** and choose a writing model. Under **Writing references**, set the reading level, niqqud and vocabulary guidance in the system prompt. Add individual character and scene cards or paste a group into the corresponding text box and choose **Import character headings** or **Import scene headings**. For example:
 
-Enter a story brief and choose **Draft English**, or paste your own draft. Edit the English title and sentences, then choose **Translate edited English**. Both languages and the proposed event note are editable. **Save story** archives the full bilingual story in R2. Future English drafts receive the saved titles and event notes along with your references. Open a library entry to revise its text or change what the next draft remembers. Work in progress survives a refresh in the same browser tab.
+```text
+# Tamar
+She likes to mend things. She asks before touching someone else's tools.
+Visual: Short dark curls, a rust-colored coat and a canvas tool bag.
 
-**Copy bilingual text** gives you the English followed by the Hebrew. **Export reader text** downloads a UTF-8 file for the Alephbetical Hebrew story library’s `content/<slug>.txt`. Page 1 pairs the titles. In the body, a blank line starts a page and each line pairs one Hebrew sentence with its English sentence. The reader’s illustrated publishing process also requires the corresponding PDF, attribution, word lookups and a book entry in its build script.
+# Noam
+Tamar's neighbor. He keeps a small notebook of bird sightings.
+```
+
+Importing a matching name updates its writing notes. The optional final `Visual:` section sets its visual details. Omitting it keeps the existing details, and re-importing preserves the selected image. You can also leave notes in the original text boxes. **Save references** keeps the cards, style and earlier story notes in your account’s R2 workspace.
+
+Enter a brief and choose **Draft both languages** for an English draft followed by a Hebrew translation. For a separate English editing pass use **Draft English**, edit, then **Translate edited English**. **Review language and repetition** checks the current bilingual draft against the saved event log and returns editorial suggestions. Edit the sentences and proposed event note, then use **Save story** to add them to the library. Future drafts receive the approved titles and event notes. The current draft survives a refresh in the same tab.
+
+### Illustrating a story
+
+1. Choose an **Illustration model** with room for the style sample and the characters or settings that will appear together. Under **Writing references**, upload a watercolor style sample, choose one from the gallery, or generate one. Give recurring cards short visual details such as a coat color or the shape of a courtyard gate. Upload, choose or generate a reference image for each card that needs to look consistent. Save references once you like them.
+2. Choose **Plan page prompts** after editing the English. The plan includes a cover and one illustration per text page. Expand a page to edit its composition, change which cards appear, or inspect the full request. The request includes the same style sample and just the reference images for the selected cards.
+3. Illustrate a representative page first. If the character or style needs adjustment, edit its reference before choosing **Illustrate missing pages**. The batch runs in page order and keeps completed pages if it stops. You can regenerate one page, choose a previous image from the gallery, or upload your own. **Save story** keeps the page selections and illustration model with the bilingual text. Image files are stored in your private R2 gallery.
+4. **Download illustrated reader** produces an offline HTML book with paired Hebrew and English, embedded artwork, and print styles for saving as PDF. It is available as soon as the text is aligned and one page has art, so a partial book can also be proofed.
+
+The selector shows the reference capacity reported for each Seedream model. The workshop also supports GPT Image and Grok image edits for supported models returned by your configured accounts. The Worker reads the selected private R2 images and sends their contents with the prompt. Reference uploads accept PNG, JPEG and WebP up to 10 MiB each, with a combined request limit of 18 MiB. [getimg.ai model catalog](https://docs.getimg.ai/guides/models) · [getimg.ai image generation](https://docs.getimg.ai/guides/generate-images) · [OpenAI image edits](https://developers.openai.com/api/reference/resources/images/methods/edit) · [Grok multi-image editing](https://docs.grok.com/developers/model-capabilities/images/multi-image-editing)
+
+### Publishing to the existing reader
+
+**Copy bilingual text** gives you the English followed by the Hebrew. **Export reader text** downloads a UTF-8 file for the Alephbetical Hebrew story library’s `content/<slug>.txt`. Page 1 pairs the titles. In the body, a blank line in the editor starts a page and each line pairs one Hebrew sentence with its English sentence. For the accompanying PDF, open the illustrated HTML, choose **Print → Save as PDF**, turn off browser headers and footers, and check that each story page fits on one printed page. The existing reader also requires attribution, word lookups and a book entry in its build script.
 
 ## Checks and Cloudflare build
 

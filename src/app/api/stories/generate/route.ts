@@ -12,7 +12,7 @@ export const POST = withSession(async (request, user, env) => {
   const provider = chatProvider(input.model, env);
   if (!provider) return new Response('The selected model provider is not configured.', { status: 503 });
   let library: StoryWorkspace['stories'] = [];
-  if (input.stage === 'english') {
+  if (input.stage === 'english' || input.stage === 'review') {
     if (!env.CHATTER_DATA) return new Response('The story event log is unavailable.', { status: 503 });
     try {
       const file = await env.CHATTER_DATA.get(storyWorkspaceKey(user));
@@ -25,7 +25,7 @@ export const POST = withSession(async (request, user, env) => {
     const result = await provider.client.chat.completions.create({
       model: provider.modelId, messages: storyMessages(input, library),
     }, { signal: request.signal });
-    const output = readStoryOutput(input.stage, result.choices[0]?.message.content || '');
+    const output = readStoryOutput(input.stage, result.choices[0]?.message.content || '', input);
     if (!output) return new Response('The model returned an incomplete draft. Try again or edit the story manually.', { status: 502 });
     return Response.json(output);
   } catch (error) {

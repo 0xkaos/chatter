@@ -18,7 +18,7 @@ export function galleryImage(id: string, metadata: Record<string, string> = {}) 
   };
 }
 
-function imageFormat(bytes: Uint8Array) {
+export function imageFormat(bytes: Uint8Array) {
   const header = String.fromCharCode(...Array.from(bytes.subarray(0, 12)));
   if (header.startsWith('\x89PNG\r\n\x1a\n')) return 'png';
   if (header.startsWith('\xff\xd8\xff')) return 'jpeg';
@@ -49,6 +49,13 @@ export async function saveGeneratedImage(
     return new Response('Could not read the generated image from the provider', { status: 502 });
   }
 
+  return storeImageBytes(bucket, userId, details, bytes);
+}
+
+export async function storeImageBytes(
+  bucket: NonNullable<CloudflareEnv['CHATTER_DATA']>, userId: string,
+  details: { provider: MediaProvider | 'Upload'; model: string; prompt: string }, bytes: Uint8Array,
+) {
   const format = imageFormat(bytes);
   if (!format) return new Response('The provider returned an unsupported image format', { status: 502 });
   const id = `users/${userId}/images/${Date.now()}_${crypto.randomUUID()}.${format === 'jpeg' ? 'jpg' : format}`;
@@ -59,8 +66,8 @@ export async function saveGeneratedImage(
   try {
     await bucket.put(id, bytes, { httpMetadata: { contentType: `image/${format}` }, customMetadata: metadata });
   } catch (error) {
-    console.error('Failed to save generated image to R2', error);
-    return new Response('The image was generated, but could not be saved to your gallery', { status: 503 });
+    console.error('Failed to save image to R2', error);
+    return new Response('The image could not be saved to your gallery', { status: 503 });
   }
   return Response.json({ ...galleryImage(id, metadata), prompt: details.prompt });
 }
