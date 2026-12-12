@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Copy, Plus } from 'lucide-react';
-import { bilingualText, defaultReferences, readerExport, storyWriteCondition, type Story, type StoryReferences, type StoryWorkspace } from '@/lib/stories';
+import { bilingualText, defaultReferences, readerExport, referencesForStage, storyWriteCondition, type Story, type StoryReferences, type StoryStage, type StoryWorkspace } from '@/lib/stories';
 
 import { visualPages, type Illustration } from '@/lib/story-art';
 import { StoryCards } from './StoryCards';
@@ -155,9 +155,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     finally { setBusy(null); }
   }
 
-  async function generate(stage: 'english' | 'hebrew' | 'bilingual' | 'art' | 'review') {
+  async function generate(stage: StoryStage | 'bilingual') {
     if (!workspace || !model || busy) return;
-    if (unnamedCard) { setFeedback({ text: 'Give each card a name before generating.', error: true, references: true }); return; }
     const newEnglish = stage === 'english' || stage === 'bilingual';
     if (newEnglish && (draft.title || draft.english || draft.hebrew || draft.hebrewTitle || draft.events || draft.illustrations?.length)
       && !window.confirm('Replace this draft, its translation, event note and page art? Its images will still be in the gallery.')) return;
@@ -167,10 +166,12 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     const controller = new AbortController();
     active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReaderStatus(null);
     if (stage !== 'art') setReview(null);
-    async function ask<T>(step: string, payload: Record<string, unknown>): Promise<T> {
+    async function ask<T>(step: StoryStage, payload: Record<string, unknown>): Promise<T> {
+      const stageReferences = referencesForStage(step, references, draft.briefCards);
+      if (stageReferences.cards?.some(card => !card.name.trim())) throw new Error('Give each card used for this step a name in Writing references.');
       const response = await fetch('/api/stories/generate', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ stage: step, model, references, ...payload }),
+        body: JSON.stringify({ stage: step, model, references: stageReferences, ...payload }),
       });
       if (!response.ok) throw new Error(await response.text() || 'Generation failed.');
       return response.json();

@@ -50,11 +50,13 @@ Importing a matching name updates its writing notes. The optional final `Visual:
 
 To organize an existing object such as a bicycle, open its scene card, choose **Use as prop**, choose its **Home scene**, and **Save references**. Its notes, reference image and selections on earlier pages carry over. For a new object, open the scene and choose **Add prop**. Props can also stay under **Unassigned props**, including after their home scene is removed.
 
-Under **Story brief**, **Characters** and **Scenes** each default to **Writer’s choice**. Check the cards you want featured in the English draft, or choose **None** to skip that category’s references. You can include your general notes with a selection. A chosen scene brings its linked props into the writer’s reference material. Unassigned props are available in any setting. **Save story** keeps the brief and its choices so you can reopen them later.
+Describe the action and setting in **Story brief**, for example “Tamar and Ron look for a quiet seat on the bus.” **Scenes** defaults to **From story brief**. To use a particular saved setting, check its card. The writer receives its name and writing notes. You can also check **General scene notes**. **Characters** defaults to **Writer’s choice** and lets you feature particular characters or choose **None**. **Save story** keeps the brief and its choices.
 
 Choose **Draft English**, read it, then choose **Translate to Hebrew** and read the translation. Both texts stay editable and the draft survives a refresh in the same tab. If you want a second opinion, open **Story notes and writing tools** and choose **Review language and repetition**. It checks the bilingual draft against the saved event log. You can also edit the proposed event note there.
 
 ### Illustrating a story
+
+Once the story is written, you can add scene and prop cards for places or objects that recur across its pages. Their visual details and reference images guide the illustrations. Plan the page prompts with the new cards or select them directly under **Cards on this page**.
 
 1. Choose an **Illustration model** with room for the style sample and the characters or settings that will appear together. Under **Writing references**, upload a watercolor style sample, choose one from the gallery, or generate one. Give recurring cards short visual details such as a coat color or the shape of a courtyard gate. Upload, choose or generate a reference image for each card that needs to look consistent. Save references once you like them.
 2. Choose **Plan page prompts** after editing the English. The plan includes a cover and one illustration per text page. Under **Cards on this page**, expand **Characters** for the cast or expand a scene name for its props. Check each scene or prop you want to appear. A bicycle filed under the courtyard can appear on a school page by itself. The full request shows the style sample and reference images for your selections.

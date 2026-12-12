@@ -52,8 +52,16 @@ test('existing scene cards become linked props without replacing their images or
   const request = storyRequest.parse({ stage: 'art', model: 'writer', references: workspace.references, ...story });
   const artCards = JSON.parse(storyMessages(request, [])[1].content).cards;
   assert.equal(artCards[0].sceneId, garage.id); assert.equal(artCards[0].imageId, undefined);
-  const english = storyRequest.parse({ stage: 'english', model: 'writer', references: workspace.references, brief: 'A bike ride.' });
-  assert.deepEqual(JSON.parse(storyMessages(english, [])[1].content).props, [{ name: bike.name, notes: bike.notes, visual: bike.visual, scene: garage.name }]);
+  assert.equal(artCards[0].visual, bike.visual);
+  assert.equal(artCards.find((c: { id: string }) => c.id === garage.id).kind, 'scene');
+  for (const stage of ['english', 'hebrew', 'review']) {
+    const request = storyRequest.parse({ stage, model: 'writer', references: workspace.references, ...story, brief: 'A bike ride on the beach.' });
+    const context = JSON.parse(storyMessages(request, [])[1].content);
+    assert.equal(context.props, undefined);
+    assert.equal(context.scenes, undefined);
+    assert.doesNotMatch(JSON.stringify(context), /Garage|Bicycle 1|red bell/);
+    if (stage === 'english') assert.equal(context.brief, 'A bike ride on the beach.');
+  }
 });
 
 test('moving a prop or removing its scene keeps it available under exactly one group', () => {

@@ -30,14 +30,14 @@ test('English drafting includes editorial references and only the approved title
   const [system, user] = storyMessages(input, [story]);
   assert.ok(system.content.includes(references.instructions));
   assert.deepEqual(JSON.parse(user.content), {
-    characters: references.characters, scenes: references.scenes, priorStories: references.priorStories,
+    characters: references.characters, priorStories: references.priorStories,
     approvedEvents: [{ title: story.title, events: story.events }], brief: 'A new visitor',
   });
 });
 
-test('the brief can feature particular characters and scenes with only the relevant prop references', () => {
+test('the brief opts into scene cards and general scene notes independently of characters', () => {
   const [tamar, ron] = importCards('# Tamar\nRepairs clocks.\n# Ron\nKeeps bees.', 'character', []);
-  const [yard, shop] = importCards('# Courtyard\nBlue gate.\n# Shop\nGreen door.', 'scene', []);
+  const [yard, shop] = importCards('# Courtyard\nBlue gate.\nVisual: Wide watercolor view.\n# Shop\nGreen door.', 'scene', []);
   const [bike, lamp, ball] = importCards('# Bicycle\nRed frame.\n# Lamp\nBrass.\n# Ball\nWhite.', 'prop', []);
   const cards = [tamar, ron, yard, shop, { ...bike, sceneId: yard.id }, { ...lamp, sceneId: shop.id }, ball];
   function draft(briefCards?: BriefCards) {
@@ -49,15 +49,21 @@ test('the brief can feature particular characters and scenes with only the relev
   assert.deepEqual(chosen.selectedScenes, ['Courtyard']);
   assert.equal(chosen.characters, 'Tamar\nRepairs clocks.');
   assert.equal(chosen.scenes, references.scenes + '\n\nCourtyard\nBlue gate.');
-  assert.deepEqual(chosen.props.map((prop: { name: string }) => prop.name), ['Bicycle', 'Ball']);
+  assert.equal(chosen.props, undefined);
   assert.deepEqual(chosen.approvedEvents, [{ title: story.title, events: story.events }]);
 
+  assert.equal(draft().scenes, undefined);
+  assert.equal(draft().selectedScenes, undefined);
+  assert.equal(draft().props, undefined);
   const noScenes = draft({ scenes: { ids: [], includeNotes: false } });
-  assert.equal(noScenes.scenes, '');
-  assert.deepEqual(noScenes.selectedScenes, []);
-  assert.deepEqual(noScenes.characters, draft().characters);
-  assert.equal(noScenes.selectedCharacters, undefined);
-  assert.deepEqual(noScenes.props.map((prop: { name: string }) => prop.name), ['Ball']);
+  assert.deepEqual(noScenes, draft());
+  assert.deepEqual(draft({ scenes: { ids: [crypto.randomUUID()], includeNotes: false } }), draft());
+  const picked = draft({ scenes: { ids: [shop.id], includeNotes: false } });
+  assert.equal(picked.scenes, 'Shop\nGreen door.');
+  assert.deepEqual(picked.selectedScenes, ['Shop']);
+  const sceneNotes = draft({ scenes: { ids: [], includeNotes: true } });
+  assert.equal(sceneNotes.scenes, references.scenes);
+  assert.equal(sceneNotes.selectedScenes, undefined);
   const notesOnly = draft({ characters: { ids: [shop.id, crypto.randomUUID()], includeNotes: true } });
   assert.equal(notesOnly.characters, references.characters);
   assert.deepEqual(notesOnly.selectedCharacters, []);
@@ -68,7 +74,7 @@ test('Hebrew translation uses the edited English and returns only the translatio
   const english = 'Tamar opens the gate.';
   const input = storyRequest.parse({ stage: 'hebrew', model: 'writing', references, title: 'The gate', english });
   const [, user] = storyMessages(input, [story]);
-  assert.deepEqual(JSON.parse(user.content), { characters: references.characters, scenes: references.scenes, title: 'The gate', english });
+  assert.deepEqual(JSON.parse(user.content), { characters: references.characters, title: 'The gate', english });
   const translation = { hebrewTitle: 'השער', hebrew: 'תמר פותחת את השער.', events: 'Tamar opens the gate.' };
   assert.deepEqual(readStoryOutput('hebrew', JSON.stringify({ ...translation, english: 'Unexpected rewrite.' })), translation);
   assert.equal(readStoryOutput('hebrew', '{"hebrew":"בלבד"}'), null);

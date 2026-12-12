@@ -48,7 +48,7 @@ export function StoryCards({ references, change, images, run }: {
           </select>
         </label>}
         <label className="text-sm">Visual details<textarea className={input} rows={2} value={card.visual} dir="auto" onChange={e => update({ visual: e.target.value })} /></label>
-        <label className="text-sm">Writing notes<textarea className={input} rows={3} value={card.notes} dir="auto" onChange={e => update({ notes: e.target.value })} /></label>
+        <label className="text-sm">{kind === 'prop' ? 'Prop notes' : 'Writing notes'}<textarea className={input} rows={3} value={card.notes} dir="auto" onChange={e => update({ notes: e.target.value })} /></label>
         <ImagePicker label={label + ' reference image'} value={card.imageId} onChange={imageId => update({ imageId })} images={images} run={run} />
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <button type="button" className={button} disabled={!images.model || !card.name.trim()} onClick={() => run(async signal => {
@@ -87,7 +87,7 @@ export function StoryCards({ references, change, images, run }: {
             placeholder={'# ' + (kind === 'character' ? 'Tamar\nTamar repairs clocks.' : 'Courtyard\nA fig tree beside the blue gate.')}
             onChange={e => change({ [field]: e.target.value })} />
         </label>
-        <p className="text-xs text-gray-600 dark:text-gray-300">Freeform notes go to the writer as typed. To import cards, start each with a # heading. End with an optional <code>Visual:</code> line for the illustrator. Matching names update existing cards.</p>
+        <p className="text-xs text-gray-600 dark:text-gray-300">{kind === 'scene' ? 'To use these notes in a draft, check General scene notes under Story brief.' : 'Freeform notes guide the writer.'} To import cards, start each with a # heading. End with an optional <code>Visual:</code> line for the illustrator. Matching names update existing cards.</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} onClick={() => add(kind)}>Add {kind}</button>
           <button type="button" className={button} disabled={!references[field].trim()} onClick={() => {

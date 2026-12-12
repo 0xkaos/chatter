@@ -19,21 +19,24 @@ export function StoryBriefCards({ references, selection, change }: {
       const notesChecked = hasNotes && Boolean(choice?.includeNotes);
       const names = selected.map(card => card.name);
       if (notesChecked) names.push('General notes');
-      const summary = names.length > 2 ? names.length + ' selected' : names.join(', ') || 'None';
+      const defaultLabel = group === 'scenes' ? 'From story brief' : 'Writer’s choice';
+      const emptyLabel = group === 'characters' && choice ? 'None' : defaultLabel;
+      const summary = names.length > 2 ? names.length + ' selected' : names.join(', ') || emptyLabel;
       function update(value?: BriefCards[typeof group]) {
-        const next = { ...selection, [group]: value };
+        const useBrief = group === 'scenes' && !value?.ids.length && !value?.includeNotes;
+        const next = { ...selection, [group]: useBrief ? undefined : value };
         change(next.characters || next.scenes ? next : undefined);
       }
       return <details key={group} className="min-w-0 self-start rounded-lg border border-gray-200 px-3 text-sm dark:border-gray-600">
         <summary className="cursor-pointer py-2 font-medium">{label}{' '}
-          <span className="ml-2 break-words font-normal text-gray-600 dark:text-gray-300">{choice ? summary : 'Writer’s choice'}</span>
+          <span className="ml-2 break-words font-normal text-gray-600 dark:text-gray-300">{summary}</span>
         </summary>
         <fieldset aria-label={label + ' for this brief'} className="space-y-2 border-t py-2 dark:border-gray-600">
-          <p className="text-xs">Check the {group} to feature in the English draft.</p>
+          <p className="text-xs">{group === 'scenes' ? 'Choose a saved setting to use in the English draft.' : 'Check the characters to feature in the English draft.'}</p>
           <div className="flex flex-wrap gap-x-4 text-xs">
-            <button type="button" className="py-1 underline" onClick={() => update()}>Writer’s choice</button>
+            <button type="button" className="py-1 underline" onClick={() => update()}>{group === 'scenes' ? 'Use story brief' : 'Writer’s choice'}</button>
             <button type="button" className="py-1 underline" onClick={() => update({ ids: cards.map(c => c.id), includeNotes: hasNotes })}>Select all</button>
-            <button type="button" className="py-1 underline" onClick={() => update({ ids: [], includeNotes: false })}>None</button>
+            {group === 'characters' && <button type="button" className="py-1 underline" onClick={() => update({ ids: [], includeNotes: false })}>None</button>}
           </div>
           <div className="max-h-56 space-y-1 overflow-y-auto">
             {cards.map(card => <label key={card.id} className="flex items-baseline gap-2 py-1">

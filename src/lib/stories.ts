@@ -62,31 +62,32 @@ export const storyRequest = z.discriminatedUnion('stage', [
   generation.extend({ stage: z.literal('review'), id: z.string().uuid(), title: requiredText, english: requiredText, hebrew: requiredText, hebrewTitle: z.string() }),
 ]);
 type StoryRequest = z.infer<typeof storyRequest>;
+export type StoryStage = StoryRequest['stage'];
 
-function writingReferences(references: StoryReferences, selection?: BriefCards) {
-  const cards = references.cards || [];
+export function referencesForStage(stage: StoryStage, references: StoryReferences, briefCards?: BriefCards): StoryReferences {
+  if (stage === 'art') return references;
+  const selection = stage === 'english' ? briefCards : undefined;
   const characterIds = selection?.characters && new Set(selection.characters.ids);
-  const sceneIds = selection?.scenes && new Set(selection.scenes.ids);
-  const characters = cards.filter(c => c.kind === 'character' && (!characterIds || characterIds.has(c.id)));
-  const scenes = cards.filter(c => c.kind === 'scene' && (!sceneIds || sceneIds.has(c.id)));
-  const sceneNames = new Map(scenes.map(c => [c.id, c.name]));
-  const props = cards.filter(c => c.kind === 'prop' && (!c.sceneId || sceneNames.has(c.sceneId))).map(c => ({
-    name: c.name, notes: c.notes, visual: c.visual, scene: sceneNames.get(c.sceneId ?? ''),
-  }));
-  function describe(notes: string, cards: StoryCard[]) {
-    return [notes, ...cards.map(c => [c.name, c.notes, c.visual].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
-  }
+  const sceneIds = new Set(selection?.scenes?.ids);
+  const cards = (references.cards || []).filter(card =>
+    (card.kind === 'character' && (!characterIds || characterIds.has(card.id))) ||
+    (card.kind === 'scene' && sceneIds.has(card.id)));
   return {
-    characters: describe(selection?.characters?.includeNotes === false ? '' : references.characters, characters),
-    scenes: describe(selection?.scenes?.includeNotes === false ? '' : references.scenes, scenes),
-    ...(props.length > 0 && { props }),
-    ...(selection?.characters && { selectedCharacters: characters.map(c => c.name) }),
-    ...(selection?.scenes && { selectedScenes: scenes.map(c => c.name) }),
+    instructions: references.instructions, priorStories: references.priorStories,
+    characters: selection?.characters?.includeNotes === false ? '' : references.characters,
+    scenes: selection?.scenes?.includeNotes ? references.scenes : '',
+    cards: cards.map(({ id, kind, name, notes, visual }) => ({ id, kind, name, notes, visual: kind === 'character' ? visual : '' })),
   };
 }
 
+function describeCards(notes: string, cards: StoryCard[]) {
+  return [notes, ...cards.map(c => [c.name, c.notes, c.visual].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+}
+
 export function storyMessages(request: StoryRequest, library: Story[]) {
-  const { instructions, priorStories, cards = [] } = request.references;
+  const selection = request.stage === 'english' ? request.briefCards : undefined;
+  const references = referencesForStage(request.stage, request.references, selection);
+  const { instructions, priorStories, cards = [] } = references;
   if (request.stage === 'art') {
     const sources = visualPages(request.title, request.english);
     return [
@@ -95,8 +96,15 @@ export function storyMessages(request: StoryRequest, library: Story[]) {
         cards: cards.map(({ id, kind, name, notes, visual, sceneId }) => ({ id, kind, name, notes, visual, sceneId })), pages: sources.map((text, i) => ({ page: i + 1, text })) }) },
     ];
   }
-  const selection = request.stage === 'english' ? request.briefCards : undefined;
-  const writingCards = writingReferences(request.references, selection);
+  const characters = cards.filter(c => c.kind === 'character');
+  const scenes = cards.filter(c => c.kind === 'scene');
+  const setting = describeCards(references.scenes, scenes);
+  const writingCards = {
+    characters: describeCards(references.characters, characters),
+    ...(selection?.characters && { selectedCharacters: characters.map(c => c.name) }),
+    ...(setting && { scenes: setting }),
+    ...(scenes.length > 0 && { selectedScenes: scenes.map(c => c.name) }),
+  };
   if (request.stage === 'review') {
     return [
       { role: 'system' as const, content: 'Review this beginner Modern Hebrew reader for its human editor. Compare its plot and resolution with the prior events and pasted stories. Distinguish useful repetition of vocabulary from recycled plots or filler. Check line alignment, meaning, niqqud when requested, agreement, level, and character continuity. Return JSON {"notes":["Page number or quoted phrase, specific issue, and a practical suggestion"]}. Report only material issues, at most five. Return an empty list if none. Leave the text untouched.' },
@@ -105,9 +113,10 @@ export function storyMessages(request: StoryRequest, library: Story[]) {
     ];
   }
   const system = [instructions, request.stage === 'english'
-    ? 'Draft an original beginner reader story in English first. Follow the brief and use the supplied character, scene and prop cards where relevant. Compare the premise, main action and outcome with the prior stories and approved event log. Choose different events, while allowing recurring characters, places and vocabulary. Aim for three to five short pages unless the editor specifies a length. Write one sentence per line and a blank line between pages. Omit page numbers. Return only JSON with string fields "title" and "english".'
+    ? 'Draft an original beginner reader story in English first. Follow the brief for the action and setting. Use the character references where relevant. Compare the premise, main action and outcome with the prior stories and approved event log. Choose different events, while allowing recurring characters, places and vocabulary. Aim for three to five short pages unless the editor specifies a length. Write one sentence per line and a blank line between pages. Omit page numbers. Return only JSON with string fields "title" and "english".'
     : 'Translate the editor’s English title and story into beginner Modern Hebrew. Preserve the events, names, meaning and order. Translate each sentence on its own matching line and preserve blank lines between pages. Also write a brief factual event note in English that identifies who did what, the turning point and the outcome for a future writer. Return only JSON with string fields "hebrewTitle", "hebrew" and "events".',
-    (selection?.characters || selection?.scenes) && 'Use selectedCharacters and selectedScenes, when supplied, as the editor’s choices for the cast and settings. Feature the named choices. For an empty list, draw that part of the story from the brief and any supplied general notes. Other names or settings mentioned in props and prior events are background.',
+    selection?.characters && 'Feature the selectedCharacters. For an empty list, draw the cast from the brief and any supplied general character notes.',
+    setting && 'Use the supplied scene notes as setting guidance. When selectedScenes are named, set the story in those locations.',
   ].filter(Boolean).join('\n\n');
   const context = request.stage === 'english'
     ? { ...writingCards, priorStories, approvedEvents: library.map(({ title, events }) => ({ title, events })), brief: request.brief }
