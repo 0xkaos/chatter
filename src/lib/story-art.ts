@@ -94,3 +94,8 @@ export function illustrationRequest(prompt: string, cardIds: string[], settings:
   parts.push('Paint a single illustration without lettering, captions or page numbers.');
   return { prompt: parts.filter(Boolean).join('\n'), referenceIds };
 }
+
+export function styleSampleRequest(settings: ArtSettings & { styleSamplePrompt?: string }) {
+  const suggested = illustrationRequest('A style study: a blue cup, two oranges and a small leafy branch on a wooden table.', [], settings);
+  return { prompt: settings.styleSamplePrompt?.trim() ?? suggested.prompt, referenceIds: suggested.referenceIds };
+}

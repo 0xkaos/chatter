@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupCards, illustrationRequest, importCards, replaceCard, visualPages, type StoryCard } from '../src/lib/story-art';
+import { groupCards, illustrationRequest, importCards, replaceCard, styleSampleRequest, visualPages, type StoryCard } from '../src/lib/story-art';
 import { defaultReferences, readStoryOutput, storyMessages, storyRequest, workspaceSchema } from '../src/lib/stories';
 import { generateWithReferences } from '../src/lib/reference-images';
 
@@ -102,6 +102,21 @@ test('illustrations reference the correct role and character and reuse identical
   assert.doesNotMatch(req.prompt, /Ron/);
   assert.deepEqual(illustrationRequest('A bell.', [cards[0].id], { ...references, styleImageId: references.cards[0].imageId }).referenceIds, [references.cards[0].imageId]);
   assert.throws(() => illustrationRequest('missing', ['removed-card'], references));
+});
+
+test('a saved style sample prompt replaces the whole suggestion and keeps the selected image attached', () => {
+  const legacy = { ...references, style: 'Ink on cream paper.' };
+  const suggested = styleSampleRequest(legacy);
+  assert.match(suggested.prompt, /Ink on cream paper/);
+  assert.match(suggested.prompt, /blue cup/);
+  assert.match(suggested.prompt, /without lettering/);
+
+  const prompt = 'Layered paper cutouts of a night market.\nLetter the sign “OPEN”.';
+  const saved = workspaceSchema.parse({ references: { ...legacy, styleSamplePrompt: prompt }, stories: [] }).references;
+  assert.deepEqual(styleSampleRequest(saved), { prompt, referenceIds: [references.styleImageId] });
+  assert.deepEqual(styleSampleRequest({ ...saved, styleImageId: undefined }), { prompt, referenceIds: [] });
+  assert.equal(styleSampleRequest({ ...saved, styleSamplePrompt: '  ' }).prompt, '');
+  assert.deepEqual(illustrationRequest('Tamar at the gate.', [cards[0].id], saved), illustrationRequest('Tamar at the gate.', [cards[0].id], legacy));
 });
 
 test('editorial review compares other story events and leaves the current draft out of the prior-event log', () => {

@@ -15,7 +15,7 @@ const referencesSchema = z.object({
     const scenes = new Set(cards.filter(card => card.kind === 'scene').map(card => card.id));
     return cards.every(card => !card.sceneId || (card.kind === 'prop' && scenes.has(card.sceneId)));
   }, 'Choose an existing scene for each linked prop.').optional(),
-  style: z.string().optional(), styleImageId: z.string().optional(),
+  style: z.string().optional(), styleImageId: z.string().optional(), styleSamplePrompt: z.string().optional(),
 });
 export type StoryReferences = z.infer<typeof referencesSchema>;
 

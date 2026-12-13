@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
-import { groupCards, illustrationRequest, importCards, replaceCard, watercolorStyle, type StoryCard } from '@/lib/story-art';
+import { groupCards, illustrationRequest, importCards, replaceCard, styleSampleRequest, watercolorStyle, type StoryCard } from '@/lib/story-art';
 import type { StoryReferences } from '@/lib/stories';
 import { ImagePicker, type RunArt, type StoryImages } from './StoryImages';
 import { button, input } from './story-controls';
@@ -21,6 +21,7 @@ export function StoryCards({ references, change, images, run }: {
   const cards = references.cards || [];
   const { characters, scenes, unassignedProps } = groupCards(cards);
   const expandedScene = cards.find(card => card.id === expanded)?.sceneId;
+  const styleSample = styleSampleRequest(references);
 
   function add(kind: StoryCard['kind'], sceneId?: string) {
     const id = crypto.randomUUID();
@@ -106,10 +107,21 @@ export function StoryCards({ references, change, images, run }: {
       <label className="text-sm font-medium">Illustration style<textarea className={input} rows={4} value={references.style ?? watercolorStyle}
         onChange={e => change({ style: e.target.value })} /></label>
       <ImagePicker label="Style reference image" value={references.styleImageId} onChange={styleImageId => change({ styleImageId })} images={images} run={run} />
-      <div><button type="button" className={button} disabled={!images.model} onClick={() => run(async signal => {
-        const request = illustrationRequest('A style study: a blue cup, two oranges and a small leafy branch on a wooden table.', [], references);
-        change({ styleImageId: await images.render(request, signal, true) });
-      }, true)}>Generate style sample</button></div>
+      <div className="sm:col-span-2">
+        <label htmlFor="style-sample-prompt" className="block text-sm font-medium">Style sample prompt</label>
+        <textarea id="style-sample-prompt" className={input} rows={5} dir="auto" aria-describedby="style-sample-help"
+          value={references.styleSamplePrompt ?? styleSample.prompt} onChange={e => change({ styleSamplePrompt: e.target.value })} />
+        <p id="style-sample-help" className="mt-1 text-xs text-gray-600 dark:text-gray-300">
+          This is the full prompt for the sample.{references.styleImageId && ' The selected style image is attached.'}
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={!images.model || !styleSample.prompt} onClick={() => run(async signal => {
+            change({ styleImageId: await images.render(styleSample, signal, true) });
+          }, true)}>Generate style sample</button>
+          {references.styleSamplePrompt !== undefined && <button type="button" className={button}
+            onClick={() => change({ styleSamplePrompt: undefined })}>Restore suggested prompt</button>}
+        </div>
+      </div>
     </div>
   </div>;
 }

@@ -45,7 +45,7 @@ export function useStoryImages(preferredModel?: string) {
       throw new Error(`${model.label || model.id} accepts ${model.referenceLimit || 0} reference images. Select a different model or fewer visual references.`);
     }
     const limit = model.id === 'flux-schnell' ? Infinity : model.provider === 'xAI' ? 1024 : 4000;
-    if (request.prompt.length > limit) throw new Error(`The assembled prompt is ${request.prompt.length} characters. Shorten the page prompt or card visual details to fit ${limit} characters.`);
+    if (request.prompt.length > limit) throw new Error(`The prompt is ${request.prompt.length} characters. Shorten it to ${limit} characters or fewer.`);
     return model;
   }
   async function render(request: ReturnType<typeof illustrationRequest>, signal: AbortSignal, square = false) {
