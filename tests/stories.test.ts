@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bilingualText, defaultReferences, newWorkspaceVersion, readerExport, readStoryOutput, storyMessages, storyRequest, storyVersionHeader, storyWriteCondition, type BriefCards, type Story } from '../src/lib/stories';
+import { bilingualText, defaultReferences, newWorkspaceVersion, readerExport, readStoryOutput, storyMessages, storyRequest, storyVersionHeader, storyWriteCondition, translationNotesSource, workspaceSchema, type BriefCards, type Story } from '../src/lib/stories';
 import { importCards } from '../src/lib/story-art';
+import { formatEnglishLayout, normalizedWording } from '../src/lib/story-layout';
 
 const references = { ...defaultReferences, characters: 'Tamar fixes things.', scenes: 'A courtyard.', priorStories: 'They already fixed the gate.' };
 const story: Story = {
@@ -96,4 +97,46 @@ test('a missing page, sentence or title prevents a misaligned export', () => {
   assert.match(readerExport({ ...story, hebrew: 'אחד' }).error || '', /page breaks/);
   assert.match(readerExport({ ...story, hebrew: 'אחד\n\nשתיים' }).error || '', /page 2 to export \(2 in English, 1 in Hebrew\)/);
   assert.match(readerExport({ ...story, hebrewTitle: ' ' }).error || '', /title/);
+});
+
+test('pasted English keeps the source words, punctuation, and intra-line spacing when reflowed', () => {
+  const text = '“Come back!” said Mr. McGregor.  Peter  ran.\r\n\r\nJohnny-Cake rolled\r\non and on, past the old woman and the little boy.';
+  assert.equal(formatEnglishLayout(text, { wordsPerLine: 0, linesPerPage: 2 }),
+    '“Come back!” said Mr. McGregor.\nPeter  ran.\n\nJohnny-Cake rolled on and on, past the old woman and the little boy.');
+  const short = formatEnglishLayout(text, { wordsPerLine: 8, linesPerPage: 3 });
+  assert.equal(normalizedWording(short), normalizedWording(text));
+  assert.match(short, /Johnny-Cake rolled on and on,\n\n/);
+  assert.ok(short.split('\n').every(line => normalizedWording(line).split(' ').length <= 8));
+  assert.equal(formatEnglishLayout('  \r\n ', { wordsPerLine: 8, linesPerPage: 1 }), '');
+  assert.equal(formatEnglishLayout('“Johnny-Cake!”\n\nA pie?', { wordsPerLine: 8, linesPerPage: 1 }), '“Johnny-Cake!”\n\nA pie?');
+});
+
+test('notes use the pasted English and reading guidance, survive reflow, and follow the story into storage', () => {
+  const input = storyRequest.parse({ stage: 'notes', model: 'writing', references, title: story.title, english: story.english });
+  const [system, user] = storyMessages(input, [story]);
+  assert.match(system.content, /Latin transliteration/);
+  assert.deepEqual(JSON.parse(user.content), { instructions: references.instructions, title: story.title, english: story.english });
+  assert.deepEqual(readStoryOutput('notes', '{"notes":[], "english":"rewritten"}', input), { notes: [] });
+  assert.equal(readStoryOutput('notes', '{"notes":[" "]}', input), null);
+  const original = story.english.replace(/\n+/g, ' ');
+  const source = translationNotesSource({ title: story.title, english: original });
+  assert.equal(source, translationNotesSource(story));
+  assert.notEqual(source, translationNotesSource({ ...story, title: 'Changed' }));
+  assert.notEqual(source, translationNotesSource({ ...story, english: story.english + '!' }));
+  const pasted = { ...story, englishMode: 'paste', englishLayout: { original, wordsPerLine: 8, linesPerPage: 2 }, translationNotes: { source, text: 'Keep the editor’s spelling.' } };
+  assert.deepEqual(workspaceSchema.parse({ references, stories: [story, pasted] }).stories, [story, pasted]);
+});
+
+test('pasted translation takes the edited notes and reconstructs exactly the English page and line layout', () => {
+  const translationNotes = 'Use this spelling for the name.';
+  const input = storyRequest.parse({ stage: 'hebrew', model: 'writing', references, title: story.title, english: story.english, englishMode: 'paste', translationNotes });
+  const [, user] = storyMessages(input, [story]);
+  assert.deepEqual(JSON.parse(user.content), { instructions: references.instructions, title: story.title,
+    pages: [['Tamar listens.', 'She hears a bell.'], ['The door opens.']], translationNotes });
+  const result = { pages: story.hebrew.split('\n\n').map(page => page.split('\n')), hebrewTitle: story.hebrewTitle, events: story.events };
+  assert.deepEqual(readStoryOutput('hebrew', JSON.stringify({ ...result, english: 'A rewrite.' }), input),
+    { hebrew: story.hebrew, hebrewTitle: story.hebrewTitle, events: story.events });
+  for (const pages of [[['א', 'ב']], [['א'], ['ב', 'ג']], [['א\nב', 'ג'], ['ד']]]) {
+    assert.equal(readStoryOutput('hebrew', JSON.stringify({ ...result, pages }), input), null);
+  }
 });

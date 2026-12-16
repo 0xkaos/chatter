@@ -35,6 +35,10 @@ getimg.ai requires a v2 key for Seedream. Keep the existing FLUX key and add the
 
 ## Hebrew story workshop
 
+To use a story you already have, open **Stories → Paste an existing story**, enter the English title and paste the body into **English story**. **Apply line breaks** arranges the same words into reader lines and pages. Choose **Whole sentences** or a word limit for shorter phrases, then choose the number of lines per page. You can move breaks directly in the editor or choose **Restore original breaks**.
+
+Choose **Generate translation notes** to review the model’s suggested Hebrew spellings, pronunciations and meanings for names and unfamiliar terms. Edit the notes, then choose **Translate to Hebrew**. **Prepare notes and translate to Hebrew** runs both steps together. Each Hebrew line pairs with its English source. **Save story** keeps the notes and layout with the bilingual text.
+
 Open **Stories** and choose a writing model. Under **Writing references**, set the reading level, niqqud and vocabulary guidance in the system prompt. Add individual character and scene cards or paste a group into the corresponding text box and choose **Import character headings** or **Import scene headings**. For example:
 
 ```text

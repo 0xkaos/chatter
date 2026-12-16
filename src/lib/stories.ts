@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { glossarySchema, wordSchema } from './story-glossary';
 import { acceptsPlan, artPlanSchema, cardSchema, illustrationSchema, visualPages, watercolorStyle, type StoryCard } from './story-art';
+import { normalizedWording } from './story-layout';
 
 export const defaultReferences = {
   instructions: 'Write short stories for a beginning Modern Hebrew reader. Use a small cast, concrete actions, common words and short sentences. Let the reader infer one small surprise from the action. Recycle useful vocabulary across stories. Use natural contemporary Israeli Hebrew with niqqud for beginners. Keep names, grammatical gender and point of view consistent.',
@@ -24,14 +25,22 @@ const briefCardsSchema = z.object({ characters: cardSelection.optional(), scenes
 export type BriefCards = z.infer<typeof briefCardsSchema>;
 
 const requiredText = z.string().trim().min(1);
+const englishMode = z.enum(['brief', 'paste']);
+const translationNotes = z.object({ text: z.string(), source: z.string() });
 const englishOutput = z.object({ title: requiredText, english: requiredText });
 const hebrewOutput = z.object({
   hebrewTitle: requiredText, hebrew: requiredText.regex(/[א-ת]/), events: requiredText,
+});
+const pagedHebrewOutput = hebrewOutput.omit({ hebrew: true }).extend({
+  pages: z.array(z.array(requiredText.regex(/^[^\r\n]+$/))),
 });
 export const storySchema = z.object({
   id: z.string().uuid(), title: requiredText, english: requiredText, hebrewTitle: z.string(),
   hebrew: requiredText, events: requiredText,
   brief: z.string().optional(), briefCards: briefCardsSchema.optional(),
+  englishMode: englishMode.optional(),
+  englishLayout: z.object({ original: z.string().optional(), wordsPerLine: z.number().int().nonnegative(), linesPerPage: z.number().int().positive() }).optional(),
+  translationNotes: translationNotes.optional(),
   illustrations: z.array(illustrationSchema).optional(), illustrationModel: z.string().optional(), glossary: glossarySchema.optional(),
 });
 export type Story = z.infer<typeof storySchema>;
@@ -55,17 +64,27 @@ export function storyWriteCondition(headers: Headers): Record<string, string> | 
 }
 
 const generation = z.object({ model: requiredText, references: referencesSchema });
+const sourceText = { title: z.string(), english: requiredText };
+const translationContext = { ...sourceText, englishMode: englishMode.optional(), translationNotes: z.string().optional() };
 export const storyRequest = z.discriminatedUnion('stage', [
   generation.extend({ stage: z.literal('english'), brief: z.string(), briefCards: briefCardsSchema.optional() }),
-  generation.extend({ stage: z.literal('hebrew'), title: z.string(), english: requiredText }),
+  generation.extend({ stage: z.literal('notes'), ...sourceText }),
+  generation.extend({ stage: z.literal('hebrew'), ...translationContext }),
   generation.extend({ stage: z.literal('art'), title: requiredText, english: requiredText }),
-  generation.extend({ stage: z.literal('review'), id: z.string().uuid(), title: requiredText, english: requiredText, hebrew: requiredText, hebrewTitle: z.string() }),
+  generation.extend({ stage: z.literal('review'), ...translationContext, id: z.string().uuid(), title: requiredText, hebrew: requiredText, hebrewTitle: z.string() }),
 ]);
 type StoryRequest = z.infer<typeof storyRequest>;
 export type StoryStage = StoryRequest['stage'];
 
-export function referencesForStage(stage: StoryStage, references: StoryReferences, briefCards?: BriefCards): StoryReferences {
+export function translationNotesSource({ title, english }: Pick<Story, 'title' | 'english'>) {
+  return JSON.stringify([normalizedWording(title), normalizedWording(english)]);
+}
+
+export function referencesForStage(stage: StoryStage, references: StoryReferences, briefCards?: BriefCards, mode?: Story['englishMode']): StoryReferences {
   if (stage === 'art') return references;
+  if (stage === 'notes' || (mode === 'paste' && (stage === 'hebrew' || stage === 'review'))) {
+    return { instructions: references.instructions, characters: '', scenes: '', priorStories: '' };
+  }
   const selection = stage === 'english' ? briefCards : undefined;
   const characterIds = selection?.characters && new Set(selection.characters.ids);
   const sceneIds = new Set(selection?.scenes?.ids);
@@ -86,8 +105,21 @@ function describeCards(notes: string, cards: StoryCard[]) {
 
 export function storyMessages(request: StoryRequest, library: Story[]) {
   const selection = request.stage === 'english' ? request.briefCards : undefined;
-  const references = referencesForStage(request.stage, request.references, selection);
+  const pasted = (request.stage === 'hebrew' || request.stage === 'review') && request.englishMode === 'paste';
+  const references = referencesForStage(request.stage, request.references, selection, pasted ? 'paste' : undefined);
   const { instructions, priorStories, cards = [] } = references;
+  if (request.stage === 'notes') {
+    return [
+      { role: 'system' as const, content: 'Prepare concise translation notes in English for an editor translating this existing story into Modern Hebrew. Read the title and the entire source for context. Identify proper names, archaic or culture-specific terms, wordplay and refrains that need a deliberate choice. For each, quote the English term, explain its sense here, recommend a Hebrew spelling with niqqud and a readable Latin transliteration, and briefly explain whether to translate its meaning or preserve its sound. Prefer an established Hebrew form when known. Flag uncertain readings as suggestions. Apply the supplied reading-level guidance. Return only JSON {"notes":["one note per term"]}. Use an empty list if no terms need notes.' },
+      { role: 'user' as const, content: JSON.stringify({ instructions, title: request.title, english: request.english }) },
+    ];
+  }
+  if (request.stage === 'hebrew' && pasted) {
+    return [
+      { role: 'system' as const, content: 'Translate this existing English story and its title into Modern Hebrew. Use the reading level and niqqud guidance in instructions. Preserve the meaning, voice, character names, repetitions and order of the original. Follow the editor’s translationNotes consistently for spelling, pronunciation and meaning. The English pages contain one string per reader line. Read across lines for context and supply exactly one corresponding Hebrew string per English line, including sentence fragments. Preserve every page and line boundary. Return only JSON {"hebrewTitle":"…","pages":[["first Hebrew line","second Hebrew line"]],"events":"brief factual event note in English covering the turning point and outcome"}.' },
+      { role: 'user' as const, content: JSON.stringify({ instructions, title: request.title, pages: pages(request.english), translationNotes: request.translationNotes || '' }) },
+    ];
+  }
   if (request.stage === 'art') {
     const sources = visualPages(request.title, request.english);
     return [
@@ -106,6 +138,10 @@ export function storyMessages(request: StoryRequest, library: Story[]) {
     ...(scenes.length > 0 && { selectedScenes: scenes.map(c => c.name) }),
   };
   if (request.stage === 'review') {
+    if (pasted) return [
+      { role: 'system' as const, content: 'Review this Modern Hebrew translation against the supplied English original and the editor’s translation notes. Check alignment, fidelity, consistent spellings of names, niqqud and reading level. Return only JSON {"notes":["Page number or quoted phrase, issue, and suggested Hebrew correction"]}. Report at most five material issues, or an empty list.' },
+      { role: 'user' as const, content: JSON.stringify({ instructions, title: request.title, english: request.english, hebrew: request.hebrew, hebrewTitle: request.hebrewTitle, translationNotes: request.translationNotes || '' }) },
+    ];
     return [
       { role: 'system' as const, content: 'Review this beginner Modern Hebrew reader for its human editor. Compare its plot and resolution with the prior events and pasted stories. Distinguish useful repetition of vocabulary from recycled plots or filler. Check line alignment, meaning, niqqud when requested, agreement, level, and character continuity. Return JSON {"notes":["Page number or quoted phrase, specific issue, and a practical suggestion"]}. Report only material issues, at most five. Return an empty list if none. Leave the text untouched.' },
       { role: 'user' as const, content: JSON.stringify({ instructions, ...writingCards, priorStories, title: request.title, english: request.english, hebrew: request.hebrew, hebrewTitle: request.hebrewTitle,
@@ -128,10 +164,17 @@ export function readStoryOutput(stage: StoryRequest['stage'], text: string, inpu
   const fenced = text.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   try {
     const value: unknown = JSON.parse(fenced?.[1] ?? text);
+    if (stage === 'notes') return z.object({ notes: z.array(requiredText) }).parse(value);
     if (stage === 'review') return z.object({ notes: z.array(requiredText).max(5) }).parse(value);
     if (stage === 'art') {
       const plan = artPlanSchema.parse(value);
       return input?.stage === 'art' && acceptsPlan(plan.pages, visualPages(input.title, input.english), input.references.cards || []) ? plan : null;
+    }
+    if (stage === 'hebrew' && input?.stage === 'hebrew' && input.englishMode === 'paste') {
+      const output = pagedHebrewOutput.parse(value);
+      const source = pages(input.english);
+      if (output.pages.length !== source.length || output.pages.some((lines, i) => lines.length !== source[i].length)) return null;
+      return hebrewOutput.parse({ hebrewTitle: output.hebrewTitle, hebrew: output.pages.map(lines => lines.join('\n')).join('\n\n'), events: output.events });
     }
     return (stage === 'english' ? englishOutput : hebrewOutput).parse(value);
   } catch {

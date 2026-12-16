@@ -12,7 +12,7 @@ export const POST = withSession(async (request, user, env) => {
   const provider = chatProvider(input.model, env);
   if (!provider) return new Response('The selected model provider is not configured.', { status: 503 });
   let library: StoryWorkspace['stories'] = [];
-  if (input.stage === 'english' || input.stage === 'review') {
+  if (input.stage === 'english' || (input.stage === 'review' && input.englishMode !== 'paste')) {
     if (!env.CHATTER_DATA) return new Response('The story event log is unavailable.', { status: 503 });
     try {
       const file = await env.CHATTER_DATA.get(storyWorkspaceKey(user));
@@ -26,6 +26,10 @@ export const POST = withSession(async (request, user, env) => {
       model: provider.modelId, messages: storyMessages(input, library),
     }, { signal: request.signal });
     const output = readStoryOutput(input.stage, result.choices[0]?.message.content || '', input);
+    if (!output && input.stage === 'hebrew' && input.englishMode === 'paste') {
+      return new Response('The model did not return a complete translation matching the English pages and lines. Your draft was kept. Try translating again.', { status: 502 });
+    }
+    if (!output && input.stage === 'notes') return new Response('The model did not return translation notes. Try again or enter your own notes.', { status: 502 });
     if (!output) return new Response('The model returned an incomplete draft. Try again or edit the story manually.', { status: 502 });
     return Response.json(output);
   } catch (error) {

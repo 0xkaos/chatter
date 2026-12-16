@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Copy, Plus } from 'lucide-react';
-import { bilingualText, defaultReferences, readerExport, referencesForStage, storyWriteCondition, type Story, type StoryReferences, type StoryStage, type StoryWorkspace } from '@/lib/stories';
+import { bilingualText, defaultReferences, readerExport, referencesForStage, storyWriteCondition, translationNotesSource, type Story, type StoryReferences, type StoryStage, type StoryWorkspace } from '@/lib/stories';
+import { defaultEnglishLayout, formatEnglishLayout, normalizedWording } from '@/lib/story-layout';
 
 import { visualPages, type Illustration } from '@/lib/story-art';
 import { StoryCards } from './StoryCards';
@@ -15,7 +16,7 @@ import { useStoryImages, type RunArt } from './StoryImages';
 import { input, button, primary, panel } from './story-controls';
 
 type Draft = Story & { brief: string; translatedFrom: string };
-type Operation = 'english' | 'hebrew' | 'art' | 'review' | 'images' | 'glossary' | 'export' | 'saving' | 'savingReferences';
+type Operation = StoryStage | 'images' | 'glossary' | 'export' | 'saving' | 'savingReferences';
 type Feedback = { text: string; error?: boolean; references?: boolean };
 type Model = { id: string; label?: string; provider: string };
 
@@ -25,8 +26,9 @@ function blankDraft(): Draft {
   return { id: crypto.randomUUID(), brief: '', translatedFrom: '', title: '', english: '', hebrewTitle: '', hebrew: '', events: '' };
 }
 
-function englishSource(story: Pick<Story, 'title' | 'english'>) {
-  return story.title.trim() + '\n' + story.english.trim();
+function englishSource(story: Pick<Story, 'title' | 'english' | 'englishMode' | 'translationNotes'>) {
+  const source = story.title.trim() + '\n' + story.english.trim();
+  return story.englishMode === 'paste' && story.translationNotes?.text ? JSON.stringify([source, story.translationNotes.text]) : source;
 }
 
 function restoreDraft(key: string): Draft {
@@ -36,6 +38,27 @@ function restoreDraft(key: string): Draft {
     if (saved && Object.keys(empty).every(field => typeof saved[field] === 'string')) return saved;
   } catch { /* The editor also works without browser storage. */ }
   return empty;
+}
+
+function StoryTextFields({ language, draft, change }: {
+  language: 'english' | 'hebrew'; draft: Draft; change: (patch: Partial<Draft>) => void;
+}) {
+  const hebrew = language === 'hebrew';
+  const name = hebrew ? 'Hebrew' : 'English';
+  const title = hebrew ? 'hebrewTitle' : 'title';
+  const direction = { lang: hebrew ? 'he' : 'en', dir: hebrew ? 'rtl' : 'ltr' };
+  return <>
+    <div>
+      <label htmlFor={language + '-title'} className="block text-sm font-medium">{name} title</label>
+      <input id={language + '-title'} className={input} {...direction} value={draft[title]} onChange={e => change({ [title]: e.target.value })} />
+    </div>
+    <div>
+      <label htmlFor={language + '-body'} className="block text-sm font-medium">{name} story</label>
+      <textarea id={language + '-body'} className={input + ' leading-7'} rows={9} {...direction} value={draft[language]}
+        placeholder={!hebrew && draft.englishMode === 'paste' ? 'Paste the original English text here.' : undefined}
+        onChange={e => change({ [language]: e.target.value })} />
+    </div>
+  </>;
 }
 
 export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
@@ -114,16 +137,30 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   };
   const exportFile = readerExport(draft);
   const canSave = draft.title.trim() && draft.english.trim() && draft.hebrew.trim() && draft.events.trim();
-  function edit(field: Exclude<keyof Draft, 'illustrations' | 'glossary' | 'briefCards'>, value: string) {
-    if (['title', 'hebrewTitle', 'english', 'hebrew'].includes(field)) setReview(null);
+  const pasted = draft.englishMode === 'paste';
+  const layout: NonNullable<Story['englishLayout']> = draft.englishLayout || defaultEnglishLayout;
+  const original = layout.original !== undefined && normalizedWording(layout.original) === normalizedWording(draft.english) ? layout.original : draft.english;
+  const notesSource = translationNotesSource(draft);
+  const currentNotes = pasted && draft.translationNotes?.source === notesSource ? draft.translationNotes : undefined;
+  const canTranslate = Boolean(model && workspace && draft.title.trim() && draft.english.trim());
+
+  function changeDraft(patch: Partial<Draft>) {
+    if (['title', 'hebrewTitle', 'english', 'hebrew', 'translationNotes', 'englishMode'].some(key => key in patch)) setReview(null);
     setReaderStatus(null);
-    setDraft(current => ({ ...current, [field]: value }));
+    setDraft(current => ({ ...current, ...patch }));
     if (!feedback?.error) setFeedback(null);
+  }
+
+  function applyLayout() {
+    changeDraft({ english: formatEnglishLayout(original, layout), englishLayout: { ...layout, original } });
   }
 
   function openDraft(next: Draft) {
     const fields = ['title', 'english', 'hebrewTitle', 'hebrew', 'events', 'brief'] as const;
     const changed = fields.some(key => draft[key] !== (archived?.[key] || ''))
+      || (draft.englishMode || 'brief') !== (archived?.englishMode || 'brief')
+      || JSON.stringify(draft.englishLayout) !== JSON.stringify(archived?.englishLayout)
+      || JSON.stringify(draft.translationNotes) !== JSON.stringify(archived?.translationNotes)
       || (['characters', 'scenes'] as const).some(key => JSON.stringify(draft.briefCards?.[key]) !== JSON.stringify(archived?.briefCards?.[key]))
       || JSON.stringify(draft.illustrations || []) !== JSON.stringify(archived?.illustrations || [])
       || JSON.stringify(draft.glossary) !== JSON.stringify(archived?.glossary)
@@ -156,8 +193,9 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
   }
 
   async function generate(stage: StoryStage | 'bilingual') {
-    if (!workspace || !model || busy) return;
+    if (!workspace || !model || busy || active.current) return;
     const newEnglish = stage === 'english' || stage === 'bilingual';
+    if (newEnglish && pasted) return;
     if (newEnglish && (draft.title || draft.english || draft.hebrew || draft.hebrewTitle || draft.events || draft.illustrations?.length)
       && !window.confirm('Replace this draft, its translation, event note and page art? Its images will still be in the gallery.')) return;
     if (stage === 'hebrew' && (draft.hebrew || draft.hebrewTitle || draft.events)
@@ -167,25 +205,37 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
     active.current = controller; setBusy(stage === 'bilingual' ? 'english' : stage); setFeedback(null); setReaderStatus(null);
     if (stage !== 'art') setReview(null);
     async function ask<T>(step: StoryStage, payload: Record<string, unknown>): Promise<T> {
-      const stageReferences = referencesForStage(step, references, draft.briefCards);
+      const stageReferences = referencesForStage(step, references, draft.briefCards, draft.englishMode);
       if (stageReferences.cards?.some(card => !card.name.trim())) throw new Error('Give each card used for this step a name in Writing references.');
       const response = await fetch('/api/stories/generate', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stage: step, model, references: stageReferences, ...payload }),
       });
       if (!response.ok) throw new Error(await response.text() || 'Generation failed.');
-      return response.json();
+      const result: T = await response.json();
+      controller.signal.throwIfAborted();
+      return result;
     }
     try {
       let title = draft.title, english = draft.english;
+      let notes = currentNotes;
       if (newEnglish) {
         ({ title, english } = await ask<Pick<Story, 'title' | 'english'>>('english', { brief: draft.brief, briefCards: draft.briefCards }));
-        setDraft(current => ({ ...current, title, english, translatedFrom: '', hebrewTitle: '', hebrew: '', events: '', illustrations: [], glossary: undefined }));
+        setDraft(current => ({ ...current, title, english, translatedFrom: '', hebrewTitle: '', hebrew: '', events: '', illustrations: [], glossary: undefined, englishLayout: undefined, translationNotes: undefined }));
+      }
+      if (stage === 'notes' || (stage === 'hebrew' && pasted && !notes)) {
+        setBusy('notes');
+        const result = await ask<{ notes: string[] }>('notes', { title, english });
+        const prepared = { source: notesSource, text: result.notes.join('\n') };
+        notes = prepared;
+        setDraft(current => ({ ...current, translationNotes: prepared }));
       }
       if (stage === 'bilingual' || stage === 'hebrew') {
         setBusy('hebrew');
-        const translation = await ask<Pick<Story, 'hebrewTitle' | 'hebrew' | 'events'>>('hebrew', { title, english });
-        setDraft(current => ({ ...current, ...translation, translatedFrom: englishSource({ title, english }) }));
+        const translation = await ask<Pick<Story, 'hebrewTitle' | 'hebrew' | 'events'>>('hebrew', {
+          title, english, ...(pasted && { englishMode: 'paste', translationNotes: notes?.text }),
+        });
+        setDraft(current => ({ ...current, ...translation, translatedFrom: englishSource(current) }));
       } else if (stage === 'art') {
         const { pages } = await ask<{ pages: Pick<Illustration, 'page' | 'prompt' | 'cardIds'>[] }>('art', { title, english });
         const sources = visualPages(title, english);
@@ -194,7 +244,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
           ...p, source: sources[p.page - 1],
         })) }));
       } else if (stage === 'review') {
-        const { notes } = await ask<{ notes: string[] }>('review', { title, english, id: draft.id, hebrewTitle: draft.hebrewTitle, hebrew: draft.hebrew });
+        const { notes } = await ask<{ notes: string[] }>('review', { title, english, id: draft.id, hebrewTitle: draft.hebrewTitle, hebrew: draft.hebrew,
+          ...(pasted && { englishMode: 'paste', translationNotes: currentNotes?.text }) });
         setReview(notes);
       }
     } catch (e) { if (!controller.signal.aborted) setFeedback({ text: (e as Error).message, error: true }); }
@@ -209,7 +260,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       const plan = finalGlossBatch(glossary);
       const response = await fetch('/api/stories/glossary', {
         method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, mode: 'final', batch: plan.batch, reviewNotes: review || [] }),
+        body: JSON.stringify({ model, mode: 'final', batch: plan.batch, reviewNotes: [...(review || []), ...(currentNotes?.text ? [currentNotes.text] : [])] }),
       });
       if (!response.ok) throw new Error(await response.text() || 'Word lookup generation failed.');
       const answer = readGlossAnswer(plan.batch, await response.json());
@@ -292,7 +343,7 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
         </label>
         <label className="min-w-0 text-sm font-medium">Illustration model
           <select className={input + ' block max-w-full sm:max-w-xs'} value={images.model?.id || draft.illustrationModel || ''} disabled={Boolean(busy) || !images.models.length}
-            onChange={e => edit('illustrationModel', e.target.value)}>
+            onChange={e => changeDraft({ illustrationModel: e.target.value })}>
             {draft.illustrationModel && !images.model && <option value={draft.illustrationModel}>{draft.illustrationModel} · {images.loading ? 'loading…' : 'unavailable'}</option>}
             {!images.models.length && <option value="">{images.loading ? 'Loading models…' : 'No illustration models available'}</option>}
             {images.models.map(m => <option key={m.id} value={m.id}>{m.label || m.id} · {m.referenceLimit ? m.referenceLimit + ' references' : 'text only'}</option>)}
@@ -332,45 +383,85 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
 
       <section ref={editor} className={panel}>
         <fieldset disabled={Boolean(busy)} className="space-y-4">
-          <div>
-            <label htmlFor="story-brief" className="block text-sm font-medium">Story brief</label>
-            <textarea id="story-brief" className={input} rows={2} dir="auto" placeholder="What should happen in this story?" value={draft.brief} onChange={e => edit('brief', e.target.value)} />
-          </div>
-          <StoryBriefCards references={references} selection={draft.briefCards} change={briefCards => setDraft(current => ({ ...current, briefCards }))} />
-          <p className="text-sm text-gray-600 dark:text-gray-300">Read the English draft, translate it to Hebrew, then illustrate the pages. Generate word lookups once the story is final.</p>
+          <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
+            <legend className="mb-2 text-sm font-semibold">English source</legend>
+            {(['brief', 'paste'] as const).map(mode => <label key={mode} className="flex items-center gap-2 text-sm">
+              <input type="radio" name="english-source" className="accent-teal-700" checked={(draft.englishMode || 'brief') === mode}
+                onChange={() => changeDraft({ englishMode: mode })} />
+              {mode === 'paste' ? 'Paste an existing story' : 'Write from a brief'}
+            </label>)}
+          </fieldset>
+          {!pasted && <>
+            <div>
+              <label htmlFor="story-brief" className="block text-sm font-medium">Story brief</label>
+              <textarea id="story-brief" className={input} rows={2} dir="auto" placeholder="What should happen in this story?" value={draft.brief} onChange={e => changeDraft({ brief: e.target.value })} />
+            </div>
+            <StoryBriefCards references={references} selection={draft.briefCards} change={briefCards => changeDraft({ briefCards })} />
+            <p className="text-sm text-gray-600 dark:text-gray-300">Read the English draft, translate it to Hebrew, then illustrate the pages. Generate word lookups once the story is final.</p>
+          </>}
           <div className="grid gap-5 md:grid-cols-2">
-            {(['english', 'hebrew'] as const).map(lang => {
-              const he = lang === 'hebrew';
-              const name = he ? 'Hebrew' : 'English';
-              const title = he ? 'hebrewTitle' : 'title';
-              return <div key={lang} className="space-y-3">
-                {he ? <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.title.trim() || !workspace}
-                  onClick={() => generate('hebrew')}>{busy === 'hebrew' ? 'Translating…' : 'Translate to Hebrew'}</button>
-                  : <button type="button" className={primary} disabled={!model || !workspace || needsReload} onClick={() => generate('english')}>
-                    {busy === 'english' ? 'Drafting English…' : 'Draft English'}</button>}
-                <label className="block text-sm font-medium">{name} title
-                  <input className={input} lang={he ? 'he' : 'en'} dir={he ? 'rtl' : 'ltr'} value={draft[title]} onChange={e => edit(title, e.target.value)} />
-                </label>
-                <label className="block text-sm font-medium">{name} story
-                  <textarea className={input + ' leading-7'} rows={9} lang={he ? 'he' : 'en'} dir={he ? 'rtl' : 'ltr'}
-                    value={draft[lang]} onChange={e => edit(lang, e.target.value)} />
-                </label>
-              </div>;
-            })}
+            <div className="space-y-3">
+              {!pasted && <button type="button" className={primary} disabled={!model || !workspace || needsReload} onClick={() => generate('english')}>
+                {busy === 'english' ? 'Drafting English…' : 'Draft English'}</button>}
+              <StoryTextFields language="english" draft={draft} change={changeDraft} />
+              {pasted && <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">English line and page breaks</legend>
+                <div className="flex flex-wrap gap-3">
+                  <div>
+                    <label htmlFor="english-line-length" className="block text-sm">Line length</label>
+                    <select id="english-line-length" className={input} value={layout.wordsPerLine}
+                      onChange={e => changeDraft({ englishLayout: { ...layout, wordsPerLine: Number(e.target.value) } })}>
+                      <option value={0}>Whole sentences</option>
+                      {[8, 12, 16].map(n => <option key={n} value={n}>Up to {n} words</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="english-lines-per-page" className="block text-sm">Lines per page</label>
+                    <select id="english-lines-per-page" className={input} value={layout.linesPerPage}
+                      onChange={e => changeDraft({ englishLayout: { ...layout, linesPerPage: Number(e.target.value) } })}>
+                      {[1, 2, 3, 4, 5, 6].map(n => <option key={n}>{n}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="button" className={button} disabled={!draft.english.trim()} onClick={applyLayout}>Apply line breaks</button>
+                  {original !== draft.english && <button type="button" className="text-sm underline" onClick={() => changeDraft({ english: original })}>Restore original breaks</button>}
+                </div>
+                <p className="text-sm text-gray-600 dark:text-gray-300">You can adjust breaks directly in the English text. A blank line starts a new page.</p>
+              </fieldset>}
+            </div>
+            <div className="space-y-3">
+              {pasted && <div className="space-y-2">
+                <label htmlFor="translation-notes" className="block text-sm font-medium">Translation notes</label>
+                <textarea id="translation-notes" className={input} rows={4} value={draft.translationNotes?.text || ''} dir="auto"
+                  placeholder="Hebrew spellings, pronunciations and meanings for names or unfamiliar terms"
+                  onChange={e => changeDraft({ translationNotes: { source: notesSource, text: e.target.value } })} />
+                <button type="button" className={button} disabled={!model || !workspace || !draft.english.trim()}
+                  onClick={() => generate('notes')}>{busy === 'notes' ? 'Preparing notes…' : draft.translationNotes ? 'Regenerate translation notes' : 'Generate translation notes'}</button>
+                {currentNotes && !currentNotes.text && <p role="status" className="text-sm">No special terms to carry into the translation.</p>}
+                {draft.translationNotes && !currentNotes && <p className="text-sm text-amber-800 dark:text-amber-300">
+                  These notes are from an earlier version of the English.{' '}
+                  <button type="button" className="underline" onClick={() => changeDraft({ translationNotes: { source: notesSource, text: draft.translationNotes!.text } })}>Keep these notes</button>
+                </p>}
+              </div>}
+              <button type="button" className={pasted ? primary : button} disabled={!canTranslate} onClick={() => generate('hebrew')}>
+                {busy === 'hebrew' ? 'Translating…' : pasted && !currentNotes ? 'Prepare notes and translate to Hebrew' : 'Translate to Hebrew'}</button>
+              <StoryTextFields language="hebrew" draft={draft} change={changeDraft} />
+            </div>
           </div>
-          <p className="text-sm text-gray-600 dark:text-gray-300">Use one sentence per line and a blank line between pages in both languages.</p>
+          {!pasted && <p className="text-sm text-gray-600 dark:text-gray-300">Use one sentence per line and a blank line between pages in both languages.</p>}
           {draft.translatedFrom && draft.translatedFrom !== englishSource(draft) && <p className="text-sm text-amber-800 dark:text-amber-300">
-            The English has changed. Review the Hebrew and event note before saving.
+            {pasted ? 'The English or translation notes have changed.' : 'The English has changed.'} Review the Hebrew and event note before saving.
           </p>}
           <details>
             <summary className="cursor-pointer text-sm font-medium">Story notes and writing tools</summary>
             <div className="mt-3 space-y-3">
               <label className="block text-sm font-medium">Event note
-                <textarea className={input} rows={2} value={draft.events} dir="auto" placeholder="Who did what, and how did it end? Future drafts use this note." onChange={e => edit('events', e.target.value)} />
+                <textarea className={input} rows={2} value={draft.events} dir="auto" placeholder="Who did what, and how did it end? Future drafts use this note." onChange={e => changeDraft({ events: e.target.value })} />
               </label>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className={button} disabled={!model || !workspace || needsReload} onClick={() => generate('bilingual')}>Draft both languages</button>
-                <button type="button" className={button} disabled={!model || !draft.english.trim() || !draft.hebrew.trim() || !draft.title.trim()} onClick={() => generate('review')}>{busy === 'review' ? 'Reviewing…' : 'Review language and repetition'}</button>
+                {!pasted && <button type="button" className={button} disabled={!model || !workspace || needsReload} onClick={() => generate('bilingual')}>Draft both languages</button>}
+                <button type="button" className={button} disabled={!canTranslate || !draft.hebrew.trim()} onClick={() => generate('review')}>{busy === 'review' ? 'Reviewing…' : pasted ? 'Review translation' : 'Review language and repetition'}</button>
                 <button type="button" className={button} disabled={!draft.english.trim() || !draft.hebrew.trim()} onClick={copy}><Copy size={15} />Copy bilingual text</button>
                 {archived && <button type="button" className={button} disabled={needsReload} onClick={removeStory}>Delete story</button>}
               </div>
@@ -382,7 +473,8 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
           {draft.hebrew.trim() && !draft.events.trim() && <p className="text-sm">Add an event note in Story notes to save this story to the library.</p>}
           {draft.hebrew.trim() && exportFile.error && <p className="text-sm text-amber-800 dark:text-amber-300">{exportFile.error}</p>}
         </fieldset>
-        {(busy === 'english' || busy === 'hebrew' || busy === 'review' || busy === 'art' || busy === 'images') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
+        {(busy === 'english' || busy === 'notes' || busy === 'hebrew' || busy === 'review' || busy === 'art' || busy === 'images') && <button type="button" className={button + ' mt-3'} onClick={() => active.current?.abort()}>Cancel generation</button>}
+        {!feedback?.references && saveFeedback}
       </section>
 
       <StoryIllustrations story={draft} references={references} images={images} busy={Boolean(busy)} planning={busy === 'art'} model={model} run={runArt}
@@ -390,7 +482,6 @@ export function StoryWorkshop({ userId, models, defaultModel, loadingModels }: {
       {draft.hebrew.trim() && <StoryVocabulary ready={wordsReady} wordCount={glossary.words.length} pendingArt={pendingArt}
         alignmentError={exportFile.error} modelAvailable={Boolean(model)} busy={busy === 'glossary' ? 'generating' : busy === 'export' ? 'exporting' : busy ? 'other' : null}
         status={readerStatus} generate={generateLookups} download={downloadReader} stop={() => active.current?.abort()} />}
-      {!feedback?.references && saveFeedback}
 
       <section className={panel}>
         <h2 className="flex items-center gap-2 font-semibold"><BookOpen size={18} />Story library and event log</h2>
